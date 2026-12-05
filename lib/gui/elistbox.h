@@ -550,6 +550,7 @@ protected:
 
 private:
 	ePoint getItemPostion(int index);
+	eRect animationViewport();
 	int moveSelectionLineMode(bool doUp, bool doDown, int dir, int oldSel, int oldTopLeft, int oldRow, int maxItems, bool indexChanged, int pageOffset, int topLeft);
 	void recalcSizeAlignment(bool scrollbarVisible);
 #ifdef DREAMNEXTGEN
@@ -613,6 +614,9 @@ private:
 	ePoint m_defined_spacing;
 	eRect m_selection_animation_from;
 	eRect m_selection_animation_to;
+	eRect m_selection_animation_viewport;
+	ePoint m_selection_animation_scroll_delta;
+	uint8_t m_selection_animation_kind = 0;
 	bool m_spacing_innerOnly;
 	ePtr<iListboxContent> m_content;
 	eSlider *m_scrollbar = nullptr;
