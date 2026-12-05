@@ -11,6 +11,8 @@ public:
 	eSlider(eWidget *parent);
 	void setValue(int val);
 	void setStartEnd(int start, int end, bool pixel = false);
+	/* Interpolate thumb start/end to the targets; used by page slides. */
+	void animateStartEnd(int start, int end, int durationMs, bool pixel = false);
 	void setRange(int min, int max);
 	enum
 	{
@@ -40,6 +42,8 @@ public:
 	void setAlphatest(int alphatest); /* 1 for alphatest, 2 for alphablend */
 	void setIsScrollbar();
 	void setGradientMode(bool explicitMode);
+	/* Hiding a slider abandons any in-flight start/end glide. */
+	void hide();
 	static void setDefaultBorderWidth(int borderwidth)
 	{
 		defaultSliderBorderWidth = borderwidth;
@@ -83,6 +87,17 @@ private:
 	uint8_t m_orientation, m_orientation_swapped;
 	ePtr<gPixmap> m_pixmap, m_backgroundpixmap;
 	ePtr<gPixmap> m_scrollbarslidepixmap, m_scrollbarslidebackgroundpixmap;
+
+	/* start/end thumb animation (page slides) */
+	void applyStartEnd(int start, int end);
+	void stopStartEndAnimation();
+	void updateStartEndAnimation();
+	ePtr<eTimer> m_startEndTimer;
+	bool m_startEndAnimating = false;
+	int m_animStartFrom = 0, m_animEndFrom = 0;
+	int m_animStartTo = 0, m_animEndTo = 0;
+	int m_animDurationMs = 0;
+	unsigned long long m_animStartedUs = 0;
 
 	gRegion m_currently_filled;
 	gRGB m_slider_border_color, m_foreground_color;

@@ -246,7 +246,10 @@ struct gOpcode
 			// Viewport translation towards the new state (scroll/pageScroll).
 			eRect viewport;
 			ePoint scrollDelta;
-			enum { focus = 0, scroll = 1 } kind;
+			// Scrollbar rect held fixed while a page slide runs underneath.
+			eRect scrollbarRect;
+			enum { focus = 0, scroll = 1, pageScroll = 2 } kind;
+			int durationMs = 0;
 			gRGB backgroundColor;
 			std::vector<gRGB> gradientColors;
 			uint8_t gradientOrientation;
@@ -433,8 +436,8 @@ public:
 	void sendHide(ePoint point, eSize size, int animation = -1, int durationMs = 0);
 	void sendWindowAnimation(bool show, ePoint point, eSize size, int animation, int durationMs, gAnimationToken completion);
 	void sendListboxAnimation(const eRect &from, const eRect &to, const eRect &viewport, const ePoint &scrollDelta, uint8_t kind,
-		const gRGB &backgroundColor, const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
-		int radius, uint8_t radiusEdges, gPixmap *selectionPixmap);
+		const eRect &scrollbarRect, const gRGB &backgroundColor, const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
+		int radius, uint8_t radiusEdges, gPixmap *selectionPixmap, int durationMs);
 
 	/* Returns the underlying DC so widgets can query e.g. isHardwareAccelerated()
 	 * at paint time without reaching into private members. */
@@ -502,6 +505,8 @@ public:
 	virtual bool isHardwareAccelerated() const { return false; }
 	virtual bool supportsShowHideAnimations() const { return false; }
 	virtual bool supportsListboxAnimations() const { return false; }
+	// Only smooth when live repaints are visible in the animated frame.
+	virtual bool supportsListboxScrollbarAnimation() const { return false; }
 	virtual bool supportsContentAnimations() const { return false; }
 	// Render-thread deadlines allow animation frames without blocking queued UI work.
 	virtual unsigned long long animationFrameDeadlineUs() const { return 0; }

@@ -764,6 +764,11 @@ bool gEGLDC::supportsListboxAnimations() const {
 	return s_egl_animation_listbox;
 }
 
+bool gEGLDC::supportsListboxScrollbarAnimation() const {
+	// Thumb glides only with scene frames; a one-shot capture freezes it.
+	return supportsListboxAnimations() && sceneFramebufferActive();
+}
+
 void gEGLDCSetAnimationProfiles(int enabled, int dialog, int popup, int toast) {
 	s_egl_animation_profiles = enabled != 0;
 	s_egl_animation_dialog = clampInt(dialog, 0, E2EGL_WINDOW_ANIMATION_MAX);
@@ -3620,13 +3625,16 @@ void gEGLDC::queueSelectionTransition(const gOpcode* op) {
 
 	if (s_egl_animation_listbox && !m_pending_window_animation.active && !m_scene_animation_old_valid) {
 		const bool scroll = info->kind == gOpcode::para::plistboxAnimation::scroll;
+		const bool page_scroll = info->kind == gOpcode::para::plistboxAnimation::pageScroll;
 		const eRect from = clampToScreen(info->from);
 		const eRect to = clampToScreen(info->to);
 		const eRect viewport = clampToScreen(info->viewport);
 		const bool focus_motion = !from.empty() && !to.empty() && from.size() == to.size() && from.topLeft() != to.topLeft();
 		// A scroll may leave the bar in place; only the content translation moves.
 		const bool scroll_motion = scroll && !viewport.empty() && !info->scrollDelta.isNull();
-		if (focus_motion || scroll_motion) {
+		// Page slide: viewport plus delta, scrollbar fixed.
+		const bool page_motion = page_scroll && !viewport.empty() && !info->scrollDelta.isNull();
+		if (focus_motion || scroll_motion || page_motion) {
 			const bool presented_ready = m_last_frame_valid && m_last_frame_presented;
 			const bool scene_animation_ready = beginSceneFramebufferAnimation();
 			if (!scene_animation_ready && !presented_ready)
@@ -3637,7 +3645,10 @@ void gEGLDC::queueSelectionTransition(const gOpcode* op) {
 				m_pending_selection_transition.to = to;
 				m_pending_selection_transition.viewport = viewport;
 				m_pending_selection_transition.scroll_delta = info->scrollDelta;
-				m_pending_selection_transition.kind = (uint8_t)(scroll ? gOpcode::para::plistboxAnimation::scroll : gOpcode::para::plistboxAnimation::focus);
+				m_pending_selection_transition.scrollbar_rect = info->scrollbarRect;
+				m_pending_selection_transition.kind = (uint8_t)(page_scroll ? gOpcode::para::plistboxAnimation::pageScroll :
+					(scroll ? gOpcode::para::plistboxAnimation::scroll : gOpcode::para::plistboxAnimation::focus));
+				m_pending_selection_transition.duration_ms = info->durationMs;
 				m_pending_selection_transition.background_color = info->backgroundColor;
 				m_pending_selection_transition.gradient_colors = info->gradientColors;
 				m_pending_selection_transition.gradient_orientation = info->gradientOrientation;
@@ -3645,6 +3656,12 @@ void gEGLDC::queueSelectionTransition(const gOpcode* op) {
 				m_pending_selection_transition.radius = info->radius;
 				m_pending_selection_transition.radius_edges = info->radiusEdges;
 				m_pending_selection_transition.selection_pixmap = info->selectionPixmap;
+				if (e2eglTraceGlEnabled())
+					eDebug("[e2egl:listbox] queue kind=%d from=%d,%d %dx%d to=%d,%d viewport=%d,%d %dx%d scrollbar=%d,%d %dx%d delta=%d,%d",
+						(int)m_pending_selection_transition.kind, from.x(), from.y(), from.width(), from.height(),
+						to.x(), to.y(), viewport.x(), viewport.y(), viewport.width(), viewport.height(),
+						info->scrollbarRect.x(), info->scrollbarRect.y(), info->scrollbarRect.width(), info->scrollbarRect.height(),
+						info->scrollDelta.x(), info->scrollDelta.y());
 			}
 		}
 	}
@@ -3696,6 +3713,34 @@ void gEGLDC::drawSelectionTransitionFrame(GLuint oldFrame, GLuint newFrame, cons
 	const eRect& from = selection.from;
 	const eRect& to = selection.to;
 	drawCopiedFrameTexture(newFrame, fullFrame, fullFrame, 1.0f, false);
+
+	if (selection.kind == gOpcode::para::plistboxAnimation::pageScroll) {
+		// Slide old and new pages in opposite directions inside the viewport.
+		const eRect viewport = clampToScreen(selection.viewport);
+		if (!viewport.empty()) {
+			auto draw_shifted = [&](GLuint texture, const ePoint& shift) {
+				eRect dest = viewport;
+				dest.moveBy(shift);
+				const eRect visible = dest & viewport;
+				if (visible.empty())
+					return;
+				eRect src = visible;
+				src.moveBy(-shift);
+				drawCopiedFrameTexture(texture, visible, src, 1.0f, false);
+			};
+			const ePoint old_shift((int)roundf(selection.scroll_delta.x() * progress),
+				(int)roundf(selection.scroll_delta.y() * progress));
+			const ePoint new_shift((int)roundf(-selection.scroll_delta.x() * (1.0f - progress)),
+				(int)roundf(-selection.scroll_delta.y() * (1.0f - progress)));
+			draw_shifted(oldFrame, old_shift);
+			draw_shifted(newFrame, new_shift);
+		}
+		// Keep the scrollbar fixed: restore its rect from the new frame.
+		const eRect scrollbar = selection.scrollbar_rect;
+		if (!scrollbar.empty())
+			drawCopiedFrameTexture(newFrame, scrollbar, scrollbar, 1.0f, false);
+		return;
+	}
 
 	if (selection.kind == gOpcode::para::plistboxAnimation::scroll) {
 		// Shift the old content; the exposed strip comes from the new frame.
@@ -3753,20 +3798,23 @@ bool gEGLDC::runPendingSelectionTransition() {
 	const eRect to = clampToScreen(animation.to);
 	const eRect viewport = clampToScreen(animation.viewport);
 	const bool is_scroll = animation.kind == gOpcode::para::plistboxAnimation::scroll;
+	const bool is_page_scroll = animation.kind == gOpcode::para::plistboxAnimation::pageScroll;
+	const bool viewport_motion = is_scroll || is_page_scroll;
 	const bool focus_motion = !from.empty() && !to.empty() && from.size() == to.size() && from.topLeft() != to.topLeft();
-	const bool scroll_motion = is_scroll && !viewport.empty() && !animation.scroll_delta.isNull();
-	if (!focus_motion && !scroll_motion) {
+	const bool viewport_animation = viewport_motion && !viewport.empty() && !animation.scroll_delta.isNull();
+	if (!focus_motion && !viewport_animation) {
 		if (use_scene_frames)
 			finishSceneFramebufferAnimation();
 		return false;
 	}
 	// Focus damages the bar union; scrolls and page slides damage the viewport.
-	const eRect damage = is_scroll ? viewport : clampToScreen((from | to) & viewport);
+	const eRect damage = viewport_motion ? viewport : clampToScreen((from | to) & viewport);
 
 	GLuint old_frame = 0;
 	GLuint new_frame = 0;
 	if (use_scene_frames) {
-		old_frame = m_last_frame_valid && m_last_frame_presented ? m_last_frame_texture : m_scene_animation_old_texture;
+		// Use the last presented frame; the scene copy is black after a full repaint.
+		old_frame = (m_last_frame_valid && m_last_frame_presented) ? m_last_frame_texture : m_scene_animation_old_texture;
 		new_frame = m_scene_frame_texture;
 	} else {
 		const unsigned long long capture_start_us = e2eglNowUs();
@@ -3792,14 +3840,16 @@ bool gEGLDC::runPendingSelectionTransition() {
 
 	const unsigned long long animation_start_us = e2eglNowUs();
 	const eRect full_frame(0, 0, m_width, m_height);
-	const eRect source = is_scroll ? viewport : to;
-	const int duration_ms = clampInt(s_egl_animation_speed * 7, 90, 210);
+	const eRect source = viewport_motion ? viewport : to;
+	const int duration_ms = animation.duration_ms > 0 ? clampInt(animation.duration_ms, 90, 210) :
+		clampInt(s_egl_animation_speed * 7, 90, 210);
 	if (startEventAnimation(old_frame, new_frame, use_scene_frames, source, true, duration_ms, &animation))
 		return true;
 	if (e2eglTraceGlEnabled())
-		eDebug("[e2egl:listbox] start kind=%d from=%d,%d %dx%d to=%d,%d viewport=%d,%d %dx%d damage=%d,%d %dx%d duration_ms=%d scene=%d",
+		eDebug("[e2egl:listbox] start kind=%d from=%d,%d %dx%d to=%d,%d viewport=%d,%d %dx%d scrollbar=%d,%d %dx%d damage=%d,%d %dx%d duration_ms=%d scene=%d",
 			(int)animation.kind, from.x(), from.y(), from.width(), from.height(), to.x(), to.y(),
 			viewport.x(), viewport.y(), viewport.width(), viewport.height(),
+			animation.scrollbar_rect.x(), animation.scrollbar_rect.y(), animation.scrollbar_rect.width(), animation.scrollbar_rect.height(),
 			damage.x(), damage.y(), damage.width(), damage.height(), duration_ms, use_scene_frames ? 1 : 0);
 
 	int frames = 0;

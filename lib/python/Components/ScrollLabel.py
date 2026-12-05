@@ -1,4 +1,6 @@
-from enigma import eLabel, eListbox, ePoint, eSize, eSlider, eWidget
+import time
+
+from enigma import eLabel, eListbox, ePoint, eSize, eSlider, eTimer, eWidget
 
 from skin import applyAllAttributes, parseBoolean, parseColor, parseGradient, parseInteger, parseRadius, parseScrollbarMode, parseScrollbarScroll, scrollLabelStyle
 from Components.GUIComponent import GUIComponent
@@ -24,6 +26,11 @@ class ScrollLabel(GUIComponent):
 		self.leftColX = 0
 		self.rightColX = 0
 		self.colors = []
+		self.scrollAnimationTimer = None
+		self.scrollAnimationStarted = 0
+		self.scrollAnimationDuration = 0
+		self.scrollAnimationFrom = 0
+		self.scrollAnimationTo = 0
 
 	def GUIcreate(self, parent):
 		self.instance = eWidget(parent)
@@ -33,6 +40,7 @@ class ScrollLabel(GUIComponent):
 		self.slider.setIsScrollbar()
 
 	def GUIdelete(self):
+		self._stopScrollAnimation()
 		self.leftText = None
 		self.rightText = None
 		self.slider = None
@@ -252,14 +260,56 @@ class ScrollLabel(GUIComponent):
 	def isAtLastPage(self):
 		return self.totalTextHeight <= self.pageHeight or self.currentPosition == self.totalTextHeight - self.pageHeight
 
-	def setPos(self, pos):
-		self.currentPosition = max(0, min(pos, self.totalTextHeight - self.pageHeight))
+	def _applyPos(self, pos):
+		self.currentPosition = int(max(0, min(pos, self.totalTextHeight - self.pageHeight)))
 		if self.isSliderVisible():
 			visible = min(max(1000 * self.pageHeight // self.totalTextHeight, 4), 1000)
 			start = (1000 - visible) * self.currentPosition // ((self.totalTextHeight - self.pageHeight) or 1)
 			self.slider.setStartEnd(start, start + visible)
 		self.leftText.move(ePoint(self.leftColX, -self.currentPosition))
 		self.rightText.move(ePoint(self.rightColX, -self.currentPosition))
+
+	def _stopScrollAnimation(self):
+		if self.scrollAnimationTimer:
+			self.scrollAnimationTimer.stop()
+
+	def _scrollAnimationDurationMs(self):
+		try:
+			from Components.config import config
+			if not getattr(config.misc.animation, "listbox", None) or not config.misc.animation.listbox.value:
+				return 0
+			return max(90, min(210, int(config.misc.animation.speed.value) * 7))
+		except Exception:
+			return 105
+
+	def _scrollAnimationTick(self):
+		if not self.scrollAnimationDuration:
+			return
+		elapsed = (time.monotonic() - self.scrollAnimationStarted) * 1000.0
+		t = min(max(elapsed / self.scrollAnimationDuration, 0.0), 1.0)
+		eased = t * t * (3.0 - 2.0 * t)
+		self._applyPos(self.scrollAnimationFrom + (self.scrollAnimationTo - self.scrollAnimationFrom) * eased)
+		if t >= 1.0:
+			self._stopScrollAnimation()
+
+	def _animateScrollTo(self, pos):
+		target = max(0, min(pos, self.totalTextHeight - self.pageHeight))
+		duration = self._scrollAnimationDurationMs()
+		if duration <= 0 or abs(target - self.currentPosition) < 1:
+			self.setPos(target)
+			return
+		self.scrollAnimationFrom = self.currentPosition
+		self.scrollAnimationTo = target
+		self.scrollAnimationStarted = time.monotonic()
+		self.scrollAnimationDuration = duration
+		if not self.scrollAnimationTimer:
+			self.scrollAnimationTimer = eTimer()
+			self.scrollAnimationTimer.callback.append(self._scrollAnimationTick)
+		self.scrollAnimationTimer.start(16)
+
+	def setPos(self, pos):
+		self._stopScrollAnimation()
+		self._applyPos(pos)
 
 	def getColors(self):
 		return self.colors
@@ -270,19 +320,19 @@ class ScrollLabel(GUIComponent):
 
 	def goPageUp(self):
 		if self.totalTextHeight > self.pageHeight:
-			self.setPos(self.currentPosition - self.pageHeight)
+			self._animateScrollTo(self.currentPosition - self.pageHeight)
 
 	def goLineUp(self):
 		if self.totalTextHeight > self.pageHeight:
-			self.setPos(self.currentPosition - self.sliderScroll)
+			self._animateScrollTo(self.currentPosition - self.sliderScroll)
 
 	def goLineDown(self):
 		if self.totalTextHeight > self.pageHeight:
-			self.setPos(self.currentPosition + self.sliderScroll)
+			self._animateScrollTo(self.currentPosition + self.sliderScroll)
 
 	def goPageDown(self):
 		if self.totalTextHeight > self.pageHeight:
-			self.setPos(self.currentPosition + self.pageHeight)
+			self._animateScrollTo(self.currentPosition + self.pageHeight)
 
 	def goBottom(self):
 		if self.totalTextHeight > self.pageHeight:

@@ -1,5 +1,30 @@
 #include <lib/gui/eslider.h>
 #include <lib/gui/ewindowstyleskinned.h>
+#include <lib/base/ebase.h>
+#include <algorithm>
+#include <cmath>
+#include <time.h>
+
+namespace
+{
+	unsigned long long sliderNowUs()
+	{
+		timespec now = {};
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		return static_cast<unsigned long long>(now.tv_sec) * 1000000ULL + now.tv_nsec / 1000ULL;
+	}
+
+	float sliderEaseInOut(float t)
+	{
+		if (t <= 0.0f)
+			return 0.0f;
+		if (t >= 1.0f)
+			return 1.0f;
+		/* smoothstep, matching gEGLDC::easeInOut so the thumb and the page
+		   slide share the same motion curve */
+		return t * t * (3.0f - 2.0f * t);
+	}
+}
 
 int eSlider::defaultSliderBorderWidth = eSlider::DefaultBorderWidth;
 
@@ -13,6 +38,12 @@ eSlider::eSlider(eWidget *parent)
 void eSlider::setIsScrollbar()
 {
 	m_scrollbar = true;
+}
+
+void eSlider::hide()
+{
+	stopStartEndAnimation();
+	eWidget::hide();
 }
 
 void eSlider::setGradientMode(bool explicitMode)
@@ -288,6 +319,7 @@ int eSlider::event(int event, void *data, void *data2)
 
 void eSlider::setValue(int value)
 {
+	stopStartEndAnimation();
 	m_value = value;
 	event(evtChangedSlider);
 }
@@ -295,9 +327,77 @@ void eSlider::setValue(int value)
 void eSlider::setStartEnd(int start, int end, bool pixel)
 {
 	m_pixel_mode = pixel;
+	/* an explicit set is a snap, so cancel any page-slide interpolation */
+	stopStartEndAnimation();
+	applyStartEnd(start, end);
+}
+
+void eSlider::applyStartEnd(int start, int end)
+{
 	m_value = end;
 	m_start = start;
 	event(evtChangedSlider);
+}
+
+void eSlider::stopStartEndAnimation()
+{
+	m_startEndAnimating = false;
+	if (m_startEndTimer)
+		m_startEndTimer->stop();
+}
+
+void eSlider::animateStartEnd(int start, int end, int durationMs, bool pixel)
+{
+	m_pixel_mode = pixel;
+	if (durationMs <= 0)
+	{
+		stopStartEndAnimation();
+		applyStartEnd(start, end);
+		return;
+	}
+
+	if (!m_startEndTimer)
+	{
+		m_startEndTimer = eTimer::create(eApp);
+		CONNECT(m_startEndTimer->timeout, eSlider::updateStartEndAnimation);
+	}
+
+	/* a new request starts from the current (possibly mid-flight) values */
+	m_animStartFrom = m_start;
+	m_animEndFrom = m_value;
+	m_animStartTo = start;
+	m_animEndTo = end;
+	m_animDurationMs = durationMs;
+	m_animStartedUs = sliderNowUs();
+	m_startEndAnimating = true;
+	m_startEndTimer->start(16);
+}
+
+void eSlider::updateStartEndAnimation()
+{
+	if (!m_startEndAnimating)
+	{
+		stopStartEndAnimation();
+		return;
+	}
+
+	const unsigned long long elapsed = sliderNowUs() - m_animStartedUs;
+	float t = m_animDurationMs > 0
+		? static_cast<float>(elapsed) / static_cast<float>(static_cast<unsigned long long>(m_animDurationMs) * 1000ULL)
+		: 1.0f;
+	const bool done = t >= 1.0f;
+	const float eased = sliderEaseInOut(t);
+
+	int start = m_animStartFrom + static_cast<int>(std::lround((m_animStartTo - m_animStartFrom) * eased));
+	int end = m_animEndFrom + static_cast<int>(std::lround((m_animEndTo - m_animEndFrom) * eased));
+	if (done)
+	{
+		start = m_animStartTo;
+		end = m_animEndTo;
+		stopStartEndAnimation();
+	}
+
+	applyStartEnd(start, end);
 }
 
 void eSlider::setOrientation(uint8_t orientation, uint8_t swapped)
@@ -309,6 +409,7 @@ void eSlider::setOrientation(uint8_t orientation, uint8_t swapped)
 
 void eSlider::setRange(int min, int max)
 {
+	stopStartEndAnimation();
 	m_min = min;
 	m_max = max;
 	event(evtChangedSlider);

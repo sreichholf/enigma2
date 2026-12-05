@@ -290,8 +290,8 @@ int eSDLInputDevice::translateKey(SDL_Keycode key)
 	P(INSERT);
 	P(HOME);
 	P(END);
-	P2(PAGEUP,CHANNELUP);
-	P2(PAGEDOWN,CHANNELDOWN);
+	P(PAGEUP);
+	P(PAGEDOWN);
 	P2(F1,RED);
 	P2(F2,GREEN);
 	P2(F3,YELLOW);
