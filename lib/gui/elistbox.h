@@ -617,6 +617,10 @@ private:
 	eRect m_selection_animation_viewport;
 	ePoint m_selection_animation_scroll_delta;
 	uint8_t m_selection_animation_kind = 0;
+	/* duration chosen once per animation and shared by slider and renderer */
+	int m_selection_animation_duration_ms = 0;
+	/* set by a page slide so updateScrollBar animates */
+	bool m_scrollbar_animation_pending = false;
 	bool m_spacing_innerOnly;
 	ePtr<iListboxContent> m_content;
 	eSlider *m_scrollbar = nullptr;

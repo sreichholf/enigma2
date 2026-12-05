@@ -905,8 +905,8 @@ void gPainter::sendWindowAnimation(bool show, ePoint point, eSize size, int anim
 }
 
 void gPainter::sendListboxAnimation(const eRect &from, const eRect &to, const eRect &viewport, const ePoint &scrollDelta, uint8_t kind,
-	const gRGB &backgroundColor, const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
-	int radius, uint8_t radiusEdges, gPixmap *selectionPixmap)
+	const eRect &scrollbarRect, const gRGB &backgroundColor, const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
+	int radius, uint8_t radiusEdges, gPixmap *selectionPixmap, int durationMs)
 {
 	if (m_dc->islocked() || !m_dc->supportsListboxAnimations())
 		return;
@@ -918,8 +918,12 @@ void gPainter::sendListboxAnimation(const eRect &from, const eRect &to, const eR
 	o.parm.listboxAnimation->to = to;
 	o.parm.listboxAnimation->viewport = viewport;
 	o.parm.listboxAnimation->scrollDelta = scrollDelta;
-	o.parm.listboxAnimation->kind = kind == gOpcode::para::plistboxAnimation::scroll ?
-		gOpcode::para::plistboxAnimation::scroll : gOpcode::para::plistboxAnimation::focus;
+	o.parm.listboxAnimation->scrollbarRect = scrollbarRect;
+	o.parm.listboxAnimation->kind = kind == gOpcode::para::plistboxAnimation::pageScroll ?
+		gOpcode::para::plistboxAnimation::pageScroll :
+		(kind == gOpcode::para::plistboxAnimation::scroll ?
+			gOpcode::para::plistboxAnimation::scroll : gOpcode::para::plistboxAnimation::focus);
+	o.parm.listboxAnimation->durationMs = durationMs;
 	o.parm.listboxAnimation->backgroundColor = backgroundColor;
 	o.parm.listboxAnimation->gradientColors = gradientColors;
 	o.parm.listboxAnimation->gradientOrientation = gradientOrientation;

@@ -14,7 +14,9 @@ Licensed under GPLv2.
 #include <lib/gui/eslider.h>
 #include <lib/gui/ewindowstyleskinned.h>
 #include <lib/actions/action.h>
+#include <lib/base/esimpleconfig.h>
 #include <lib/base/nconfig.h>
+#include <lib/gdi/gmaindc.h>
 #include <algorithm>
 #include <cstdlib>
 #ifdef DREAMNEXTGEN
@@ -46,6 +48,13 @@ static int listboxMaxItemsForSpace(int space, int item, int spacing, bool reserv
 	if (!count && space >= item)
 		count = 1;
 	return count;
+}
+
+/* Default animation duration shared by content and scrollbar. */
+static int listboxAnimationDurationMs()
+{
+	const int speed = eSimpleConfig::getInt("config.misc.animation.speed", 15);
+	return std::max(90, std::min(speed * 7, 210));
 }
 
 
@@ -422,6 +431,9 @@ int eListbox::setScrollbarPosition()
 
 void eListbox::updateScrollBar()
 {
+	/* consume the page-slide request on the first update only */
+	const bool animateScrollbar = m_scrollbar_animation_pending;
+	m_scrollbar_animation_pending = false;
 	if (!m_scrollbar || !m_content || m_scrollbar_mode == showNever)
 		return;
 	/* byCenter only centers horizontal and vertical lists, grid and lockFirstRow fall back to page behavior */
@@ -541,7 +553,11 @@ void eListbox::updateScrollBar()
 					}
 				}
 
-				m_scrollbar->setStartEnd(start, end, true);
+				if (animateScrollbar)
+					m_scrollbar->animateStartEnd(start, end,
+						m_selection_animation_duration_ms > 0 ? m_selection_animation_duration_ms : listboxAnimationDurationMs(), true);
+				else
+					m_scrollbar->setStartEnd(start, end, true);
 			}
 			if (scrollbarvisible != scrollbarvisibleOld)
 				recalcSizeAlignment(scrollbarvisible);
@@ -561,7 +577,11 @@ void eListbox::updateScrollBar()
 			int vis = (maxItems * 100 + pages * maxItems - 1) / (pages * maxItems);
 			if (vis < 3)
 				vis = 3;
-			m_scrollbar->setStartEnd(start, start + vis);
+			if (animateScrollbar)
+				m_scrollbar->animateStartEnd(start, start + vis,
+					m_selection_animation_duration_ms > 0 ? m_selection_animation_duration_ms : listboxAnimationDurationMs(), false);
+			else
+				m_scrollbar->setStartEnd(start, start + vis);
 		}
 	}
 	if (scrollbarvisible != scrollbarvisibleOld)
@@ -617,14 +637,21 @@ int eListbox::event(int event, void *data, void *data2)
 			from.moveBy(absolutePosition);
 			to.moveBy(absolutePosition);
 			viewport.moveBy(absolutePosition);
+			/* Capture the scrollbar from its settled layout at paint time. Only a
+			   page slide needs it fixed while the content moves. */
+			eRect scrollbar;
+			if (m_selection_animation_kind == gOpcode::para::plistboxAnimation::pageScroll &&
+				m_scrollbar && m_scrollbar->isVisible())
+				scrollbar = eRect(m_scrollbar->position() + absolutePosition, m_scrollbar->size());
 			gRGB selectionColor = style->getColor(eWindowStyleSkinned::colListboxBackgroundSelected);
 			if (m_style.is_set.background_color_selected)
 				selectionColor = m_style.m_background_color_selected;
-			painter.sendListboxAnimation(from, to, viewport, m_selection_animation_scroll_delta, m_selection_animation_kind, selectionColor,
+			painter.sendListboxAnimation(from, to, viewport, m_selection_animation_scroll_delta, m_selection_animation_kind, scrollbar, selectionColor,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_colors[1] : std::vector<gRGB>(),
 				m_style.m_gradient_set[1] ? m_style.m_gradient_direction[1] : 0,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_alphablend[1] : false,
-				m_style.cornerRadius(1), m_style.cornerRadiusEdges(1), m_style.m_selection);
+				m_style.cornerRadius(1), m_style.cornerRadiusEdges(1), m_style.m_selection,
+				m_selection_animation_duration_ms);
 			m_selection_animation_pending = false;
 		}
 
@@ -1531,6 +1558,8 @@ void eListbox::moveSelection(int dir)
 	if (dir == refresh)
 	{
 		m_selection_animation_pending = false;
+		m_selection_animation_duration_ms = 0;
+		m_scrollbar_animation_pending = false;
 		invalidate();
 		return;
 	}
@@ -1563,9 +1592,14 @@ void eListbox::moveSelection(int dir)
 	bool indexChanged = dir > 100;
 	if (indexChanged)
 		dir -= 100;
-	const bool animateSelection = !indexChanged && (dir == moveUp || dir == moveDown || dir == moveLeft || dir == moveRight);
+	const bool animateSelection = !indexChanged && (dir == moveUp || dir == moveDown || dir == moveLeft || dir == moveRight ||
+		dir == movePageUp || dir == movePageDown);
 	if (!animateSelection)
+	{
 		m_selection_animation_pending = false;
+		m_selection_animation_duration_ms = 0;
+		m_scrollbar_animation_pending = false;
+	}
 
 	switch (dir)
 	{
@@ -1924,11 +1958,26 @@ void eListbox::moveSelection(int dir)
 		const int viewDy = std::abs(m_top - oldTop);
 		const bool oneStep = barDx <= std::max(1, stepX) && barDy <= std::max(1, stepY) &&
 			viewDx <= 1 && viewDy <= 1;
+		/* A key that travels backwards but lands past the old selection (or
+		   forwards onto an earlier one) has wrapped across the list end. A
+		   jump farther than one page is not a page slide either. Both must
+		   snap just like a classic listbox. */
+		const bool forward = dir == moveDown || dir == moveRight || dir == movePageDown;
+		const bool backward = dir == moveUp || dir == moveLeft || dir == movePageUp;
+		const bool wrapped = (forward && m_selected < oldSel) || (backward && m_selected > oldSel) ||
+			std::abs(m_selected - oldSel) > maxItems;
+		/* page jump: the viewport moved by more than a single item step but the
+		   selection stays within one page of the old one. Slide the old frame
+		   out and the new frame in as whole pages instead of composing rows, so
+		   the bar travels with its page instead of sweeping intermediate rows. */
+		const bool viewportJump = viewDx > 1 || viewDy > 1;
+		const bool pageJump = animateSelection && viewportMoved && viewportJump && !wrapped &&
+			std::abs(m_selected - oldSel) <= maxItems &&
+			!oldSelectionRect.empty() && !newSelectionRect.empty();
 		/* focus: move the bar only when both endpoints are visible.
 		   scroll: animate even when the new selection is off-screen, the renderer clips to the viewport. */
 		const bool animate = animateSelection && oneStep && !oldSelectionRect.empty() && !newSelectionRect.empty() &&
 			(viewportMoved || (oldVisible && newVisible && positionChanged));
-		if (animate)
 		if (pageJump)
 		{
 			/* Smooth thumb glide only where the renderer composes live scene
@@ -1954,11 +2003,18 @@ void eListbox::moveSelection(int dir)
 			m_selection_animation_to = newSelectionRect;
 			m_selection_animation_viewport = animationViewport();
 			m_selection_animation_scroll_delta = scrollDelta;
-			m_selection_animation_kind = viewportMoved ? 1 : 0;
+			m_selection_animation_kind = viewportMoved ? gOpcode::para::plistboxAnimation::scroll :
+				gOpcode::para::plistboxAnimation::focus;
+			m_selection_animation_duration_ms = listboxAnimationDurationMs();
+			m_scrollbar_animation_pending = false;
 			m_selection_animation_pending = true;
 		}
 		else
+		{
 			m_selection_animation_pending = false;
+			m_selection_animation_duration_ms = 0;
+			m_scrollbar_animation_pending = false;
+		}
 	}
 
 	if (oldSel != m_selected) /* emit */

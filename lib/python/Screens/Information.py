@@ -97,7 +97,7 @@ class InformationBase(Screen):
 			"down": (self["information"].goLineDown, _("Move down a line")),
 			"pageDown": (self["information"].goPageDown, _("Move down a screen")),
 			"bottom": (self["information"].goBottom, _("Move to the last line / screen"))
-		}, prio=0, description=_("Common Information Actions"))
+		}, prio=1, description=_("Common Information Actions"))
 		self.informationColors = ["H", "S", "P", "V", "M", "F"]
 		self.informationColor = {
 			"B": None,
