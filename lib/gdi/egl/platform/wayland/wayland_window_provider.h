@@ -1,5 +1,5 @@
 #pragma once
-#include <lib/gdi/inative_window_provider.h>
+#include <lib/gdi/egl/inative_window_provider.h>
 #include <wayland-client.h>
 #include <wayland-egl.h>
 
@@ -28,5 +28,3 @@ public:
     EGLNativeWindowType getNativeWindow() override;
     void cleanup() override;
 };
-
-#endif

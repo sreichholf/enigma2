@@ -1,6 +1,8 @@
 #include <lib/base/eerror.h>
 #include <lib/gdi/egl/platform/wayland/wayland_window_provider.h>
 
+#include <cstring>
+
 WaylandWindowProvider::WaylandWindowProvider() : m_display(nullptr), m_registry(nullptr), m_compositor(nullptr), m_surface(nullptr), m_egl_window(nullptr), m_width(0), m_height(0) {}
 
 WaylandWindowProvider::~WaylandWindowProvider() {

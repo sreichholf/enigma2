@@ -50,6 +50,12 @@
 #ifdef HAVE_DREAMBCM_EGL
 #include <lib/gdi/egl/platform/dreambcm/dreambcm_window_provider.h>
 #endif
+#ifdef HAVE_LIBSDL
+#include <lib/gdi/egl/platform/sdl/sdl_window_provider.h>
+#endif
+#ifdef HAVE_WAYLAND_EGL
+#include <lib/gdi/egl/platform/wayland/wayland_window_provider.h>
+#endif
 
 #ifndef EGL_OPENGL_ES3_BIT_KHR
 #define EGL_OPENGL_ES3_BIT_KHR 0x00000040
@@ -2526,6 +2532,10 @@ bool gEGLDC::sceneFramebufferWanted() const {
 	if (e2eglForceDestroyedSwap())
 		return true;
 	return !m_preserved_swap;
+#elif defined(HAVE_LIBSDL) || defined(HAVE_WAYLAND_EGL)
+	// Mesa reports EGL_BUFFER_PRESERVED without preserving the back buffer;
+	// dirty-region repaints need a persistent scene target.
+	return true;
 #else
 	return false;
 #endif
@@ -3747,12 +3757,10 @@ bool gEGLDC::runPendingListboxAnimation() {
 		++m_frame_stats.clear_rects;
 		m_frame_stats.clear_pixels += rectPixels(full_frame);
 		drawCopiedFrameTexture(new_frame, full_frame, full_frame, 1.0f, false);
-		// The new frame already contains the old row unselected. Restore the
-		// destination from the old frame as well, then animate only the focus bar.
+		// Erase the destination bar, then animate only the bar.
 		drawCopiedFrameTexture(old_frame, to, to, 1.0f, false);
 		drawListboxSelection(moving, animation);
-		// Inside the old and new row the bar is taken from the frame that shows
-		// that row selected, so the row text stays on top of the bar.
+		// Copy selected row pixels over the bar to keep the text on top.
 		const eRect moving_from = moving & from;
 		const eRect moving_to = moving & to;
 		if (!moving_from.empty())
@@ -5013,6 +5021,10 @@ gEGLDC::gEGLDC(INativeWindowProvider* window_provider, int width, int height) : 
 		window_provider = new HisiliconWindowProvider(width, height);
 #elif defined(HAVE_DREAMBCM_EGL)
 		window_provider = new DreamBcmWindowProvider(width, height);
+#elif defined(HAVE_LIBSDL)
+		window_provider = new SdlWindowProvider();
+#elif defined(HAVE_WAYLAND_EGL)
+		window_provider = new WaylandWindowProvider();
 #endif
 	}
 
