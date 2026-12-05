@@ -3619,9 +3619,14 @@ void gEGLDC::queueSelectionTransition(const gOpcode* op) {
 		return;
 
 	if (s_egl_animation_listbox && !m_pending_window_animation.active && !m_scene_animation_old_valid) {
+		const bool scroll = info->kind == gOpcode::para::plistboxAnimation::scroll;
 		const eRect from = clampToScreen(info->from);
 		const eRect to = clampToScreen(info->to);
-		if (!from.empty() && !to.empty() && from.size() == to.size() && from.topLeft() != to.topLeft()) {
+		const eRect viewport = clampToScreen(info->viewport);
+		const bool focus_motion = !from.empty() && !to.empty() && from.size() == to.size() && from.topLeft() != to.topLeft();
+		// A scroll may leave the bar in place; only the content translation moves.
+		const bool scroll_motion = scroll && !viewport.empty() && !info->scrollDelta.isNull();
+		if (focus_motion || scroll_motion) {
 			const bool presented_ready = m_last_frame_valid && m_last_frame_presented;
 			const bool scene_animation_ready = beginSceneFramebufferAnimation();
 			if (!scene_animation_ready && !presented_ready)
@@ -3630,6 +3635,9 @@ void gEGLDC::queueSelectionTransition(const gOpcode* op) {
 				m_pending_selection_transition.active = true;
 				m_pending_selection_transition.from = from;
 				m_pending_selection_transition.to = to;
+				m_pending_selection_transition.viewport = viewport;
+				m_pending_selection_transition.scroll_delta = info->scrollDelta;
+				m_pending_selection_transition.kind = (uint8_t)(scroll ? gOpcode::para::plistboxAnimation::scroll : gOpcode::para::plistboxAnimation::focus);
 				m_pending_selection_transition.background_color = info->backgroundColor;
 				m_pending_selection_transition.gradient_colors = info->gradientColors;
 				m_pending_selection_transition.gradient_orientation = info->gradientOrientation;
@@ -3682,6 +3690,51 @@ void gEGLDC::drawSelectionBar(const eRect& area, const SelectionTransition& anim
 	glDisable(GL_BLEND);
 }
 
+void gEGLDC::drawSelectionTransitionFrame(GLuint oldFrame, GLuint newFrame, const SelectionTransition& selection, float progress)
+{
+	const eRect fullFrame(0, 0, m_width, m_height);
+	const eRect& from = selection.from;
+	const eRect& to = selection.to;
+	drawCopiedFrameTexture(newFrame, fullFrame, fullFrame, 1.0f, false);
+
+	if (selection.kind == gOpcode::para::plistboxAnimation::scroll) {
+		// Shift the old content; the exposed strip comes from the new frame.
+		const ePoint shift((int)roundf(selection.scroll_delta.x() * progress),
+			(int)roundf(selection.scroll_delta.y() * progress));
+		const eRect viewport = clampToScreen(selection.viewport);
+		eRect dest = viewport;
+		dest.moveBy(shift);
+		const eRect visible = dest & viewport;
+		if (!visible.empty()) {
+			eRect src = visible;
+			src.moveBy(-shift);
+			drawCopiedFrameTexture(oldFrame, visible, src, 1.0f, false);
+		}
+		// Restore the moved bar's old slot; otherwise by-line scrolling ghosts.
+		eRect ghost = from;
+		ghost.moveBy(shift);
+		ghost &= viewport;
+		if (!ghost.empty())
+			drawCopiedFrameTexture(newFrame, ghost, ghost, 1.0f, false);
+	} else if (!to.empty()) {
+		// Erase the destination bar, then animate only the bar.
+		drawCopiedFrameTexture(oldFrame, to, to, 1.0f, false);
+	}
+
+	const eRect moving(from.x() + (int)roundf((to.x() - from.x()) * progress),
+		from.y() + (int)roundf((to.y() - from.y()) * progress), from.width(), from.height());
+	// A scroll can carry the bar out of the viewport; never paint it elsewhere.
+	const eRect moving_clipped = selection.kind == gOpcode::para::plistboxAnimation::scroll ? (moving & clampToScreen(selection.viewport)) : moving;
+	drawSelectionBar(moving_clipped, selection);
+	// Copy selected row pixels over the bar to keep the text on top.
+	const eRect movingFrom = moving_clipped & from;
+	const eRect movingTo = moving_clipped & to;
+	if (!movingFrom.empty())
+		drawCopiedFrameTexture(oldFrame, movingFrom, movingFrom, 1.0f, false);
+	if (!movingTo.empty())
+		drawCopiedFrameTexture(newFrame, movingTo, movingTo, 1.0f, false);
+}
+
 bool gEGLDC::runPendingSelectionTransition() {
 	if (!m_pending_selection_transition.active)
 		return false;
@@ -3698,11 +3751,17 @@ bool gEGLDC::runPendingSelectionTransition() {
 
 	const eRect from = clampToScreen(animation.from);
 	const eRect to = clampToScreen(animation.to);
-	if (from.empty() || to.empty() || from.size() != to.size() || from.topLeft() == to.topLeft()) {
+	const eRect viewport = clampToScreen(animation.viewport);
+	const bool is_scroll = animation.kind == gOpcode::para::plistboxAnimation::scroll;
+	const bool focus_motion = !from.empty() && !to.empty() && from.size() == to.size() && from.topLeft() != to.topLeft();
+	const bool scroll_motion = is_scroll && !viewport.empty() && !animation.scroll_delta.isNull();
+	if (!focus_motion && !scroll_motion) {
 		if (use_scene_frames)
 			finishSceneFramebufferAnimation();
 		return false;
 	}
+	// Focus damages the bar union; scrolls and page slides damage the viewport.
+	const eRect damage = is_scroll ? viewport : clampToScreen((from | to) & viewport);
 
 	GLuint old_frame = 0;
 	GLuint new_frame = 0;
@@ -3733,20 +3792,20 @@ bool gEGLDC::runPendingSelectionTransition() {
 
 	const unsigned long long animation_start_us = e2eglNowUs();
 	const eRect full_frame(0, 0, m_width, m_height);
+	const eRect source = is_scroll ? viewport : to;
 	const int duration_ms = clampInt(s_egl_animation_speed * 7, 90, 210);
-	if (startEventAnimation(old_frame, new_frame, use_scene_frames, to, true, duration_ms, &animation))
+	if (startEventAnimation(old_frame, new_frame, use_scene_frames, source, true, duration_ms, &animation))
 		return true;
 	if (e2eglTraceGlEnabled())
-		eDebug("[e2egl:listbox] start from=%d,%d %dx%d to=%d,%d duration_ms=%d scene=%d",
-			from.x(), from.y(), from.width(), from.height(), to.x(), to.y(), duration_ms, use_scene_frames ? 1 : 0);
+		eDebug("[e2egl:listbox] start kind=%d from=%d,%d %dx%d to=%d,%d viewport=%d,%d %dx%d damage=%d,%d %dx%d duration_ms=%d scene=%d",
+			(int)animation.kind, from.x(), from.y(), from.width(), from.height(), to.x(), to.y(),
+			viewport.x(), viewport.y(), viewport.width(), viewport.height(),
+			damage.x(), damage.y(), damage.width(), damage.height(), duration_ms, use_scene_frames ? 1 : 0);
 
 	int frames = 0;
 	for (float t = 0.0f;; t = animationProgress(animation_start_us, duration_ms)) {
 		const unsigned long long draw_start_us = e2eglNowUs();
 		const float progress = easeInOut(t);
-		const int x = from.x() + (int)((to.x() - from.x()) * progress);
-		const int y = from.y() + (int)((to.y() - from.y()) * progress);
-		const eRect moving(x, y, from.width(), from.height());
 
 		if (use_scene_frames)
 			bindAnimationFramebuffer();
@@ -3756,17 +3815,8 @@ bool gEGLDC::runPendingSelectionTransition() {
 		++m_frame_stats.clear_ops;
 		++m_frame_stats.clear_rects;
 		m_frame_stats.clear_pixels += rectPixels(full_frame);
-		drawCopiedFrameTexture(new_frame, full_frame, full_frame, 1.0f, false);
-		// Erase the destination bar, then animate only the bar.
-		drawCopiedFrameTexture(old_frame, to, to, 1.0f, false);
-		drawSelectionBar(moving, animation);
-		// Copy selected row pixels over the bar to keep the text on top.
-		const eRect moving_from = moving & from;
-		const eRect moving_to = moving & to;
-		if (!moving_from.empty())
-			drawCopiedFrameTexture(old_frame, moving_from, moving_from, 1.0f, false);
-		if (!moving_to.empty())
-			drawCopiedFrameTexture(new_frame, moving_to, moving_to, 1.0f, false);
+		// Blocking fallback: full-frame composition, same draw function.
+		drawSelectionTransitionFrame(old_frame, new_frame, animation, progress);
 		glDisable(GL_BLEND);
 		m_frame_stats.draw_us += e2eglNowUs() - draw_start_us;
 
@@ -3809,7 +3859,9 @@ bool gEGLDC::startEventAnimation(GLuint oldFrame, GLuint newFrame, bool scene, c
 	return false;
 #else
 	const char* enabled = getenv("E2EGL_EVENT_ANIMATION");
-	if (!enabled || enabled[0] != '1')
+	const bool eventEnabled = enabled && enabled[0] == '1';
+	// Listbox animations are always event driven; window animations stay opt-in.
+	if (!eventEnabled && !selection)
 		return false;
 	m_event_animation.completion = completion;
 	m_event_animation.frames = 0;
@@ -3923,19 +3975,8 @@ void gEGLDC::renderAnimationFrame()
 		drawCompactTexture(animation.show ? animation.newFrame : animation.oldFrame, moving, alpha, true);
 	} else if (animation.is_selection) {
 		const SelectionTransition& selection = animation.selection;
-		const eRect& from = selection.from;
-		const eRect& to = selection.to;
 		const float progress = easeInOut(t);
-		const eRect moving(from.x() + (int)((to.x() - from.x()) * progress), from.y() + (int)((to.y() - from.y()) * progress), from.width(), from.height());
-		drawCopiedFrameTexture(animation.newFrame, fullFrame, fullFrame, 1.0f, false);
-		drawCopiedFrameTexture(animation.oldFrame, to, to, 1.0f, false);
-		drawSelectionBar(moving, selection);
-		const eRect movingFrom = moving & from;
-		const eRect movingTo = moving & to;
-		if (!movingFrom.empty())
-			drawCopiedFrameTexture(animation.oldFrame, movingFrom, movingFrom, 1.0f, false);
-		if (!movingTo.empty())
-			drawCopiedFrameTexture(animation.newFrame, movingTo, movingTo, 1.0f, false);
+		drawSelectionTransitionFrame(animation.oldFrame, animation.newFrame, selection, progress);
 	} else {
 		const float progress = easeOut(t);
 		drawCopiedFrameTexture(animation.show ? animation.oldFrame : animation.newFrame, fullFrame, fullFrame, 1.0f, false);
@@ -4446,8 +4487,10 @@ void gEGLDC::exec(const gOpcode* opcode) {
 	// animation alive and update the final scene; new window transitions still cancel.
 	const bool liveWindowAnimation = m_animation_deadline && m_event_animation.scene && !m_event_animation.is_selection &&
 		(m_event_animation.style == 17 || m_event_animation.style == 22 || m_event_animation.style == 23);
-	if (m_animation_deadline && ((draws_to_surface && !liveWindowAnimation) || opcode->opcode == gOpcode::sendShow ||
-		opcode->opcode == gOpcode::sendHide || opcode->opcode == gOpcode::sendListboxAnimation))
+	const bool liveListboxAnimation = m_animation_deadline && m_event_animation.is_selection;
+	if (m_animation_deadline && ((draws_to_surface && !liveWindowAnimation && !liveListboxAnimation) ||
+		opcode->opcode == gOpcode::sendShow || opcode->opcode == gOpcode::sendHide ||
+		opcode->opcode == gOpcode::sendListboxAnimation))
 		finishEventAnimation(false);
 	const bool may_flush_to_surface = opcode->opcode == gOpcode::flush || opcode->opcode == gOpcode::flip || opcode->opcode == gOpcode::sendShow || opcode->opcode == gOpcode::sendHide || opcode->opcode == gOpcode::sendListboxAnimation;
 	bool using_scene_framebuffer = false;
@@ -4571,6 +4614,11 @@ void gEGLDC::exec(const gOpcode* opcode) {
 					else
 						m_event_animation.newFrame = m_compactNew;
 				}
+				renderAnimationFrame();
+				gDC::exec(opcode);
+				break;
+			}
+			if (liveListboxAnimation && m_animation_deadline) {
 				renderAnimationFrame();
 				gDC::exec(opcode);
 				break;

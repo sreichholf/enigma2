@@ -243,6 +243,10 @@ struct gOpcode
 		{
 			eRect from;
 			eRect to;
+			// Viewport translation towards the new state (scroll/pageScroll).
+			eRect viewport;
+			ePoint scrollDelta;
+			enum { focus = 0, scroll = 1 } kind;
 			gRGB backgroundColor;
 			std::vector<gRGB> gradientColors;
 			uint8_t gradientOrientation;
@@ -428,8 +432,8 @@ public:
 	void sendShow(ePoint point, eSize size, int animation = -1, int durationMs = 0);
 	void sendHide(ePoint point, eSize size, int animation = -1, int durationMs = 0);
 	void sendWindowAnimation(bool show, ePoint point, eSize size, int animation, int durationMs, gAnimationToken completion);
-	void sendListboxAnimation(const eRect &from, const eRect &to, const gRGB &backgroundColor,
-		const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
+	void sendListboxAnimation(const eRect &from, const eRect &to, const eRect &viewport, const ePoint &scrollDelta, uint8_t kind,
+		const gRGB &backgroundColor, const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
 		int radius, uint8_t radiusEdges, gPixmap *selectionPixmap);
 
 	/* Returns the underlying DC so widgets can query e.g. isHardwareAccelerated()

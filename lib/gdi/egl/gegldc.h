@@ -91,6 +91,11 @@ private:
 		bool active;
 		eRect from;
 		eRect to;
+		// Listbox rect and the old content translation (scroll kinds).
+		eRect viewport;
+		ePoint scroll_delta;
+		// 0 = focus bar move, 1 = viewport scroll (matches the opcode enum).
+		uint8_t kind;
 		gRGB background_color;
 		std::vector<gRGB> gradient_colors;
 		uint8_t gradient_orientation;
@@ -98,8 +103,8 @@ private:
 		int radius;
 		uint8_t radius_edges;
 		ePtr<gPixmap> selection_pixmap;
-		SelectionTransition() : active(false), from(eRect()), to(eRect()), background_color(gRGB()),
-			gradient_orientation(0), gradient_alpha_blend(false), radius(0), radius_edges(0) {}
+		SelectionTransition() : active(false), from(eRect()), to(eRect()), viewport(eRect()), scroll_delta(ePoint()),
+			kind(0), background_color(gRGB()), gradient_orientation(0), gradient_alpha_blend(false), radius(0), radius_edges(0) {}
 	};
 
 	SelectionTransition m_pending_selection_transition;
@@ -336,6 +341,7 @@ private:
 	void queueSelectionTransition(const gOpcode* op);
 	bool runPendingSelectionTransition();
 	void drawSelectionBar(const eRect& area, const SelectionTransition& animation);
+	void drawSelectionTransitionFrame(GLuint oldFrame, GLuint newFrame, const SelectionTransition& selection, float progress);
 	void copiedTextureSize(GLuint texture, int& width, int& height) const;
 	void drawCopiedFrameTexture(GLuint texture, const eRect& dest, const eRect& source, float alpha, bool blend);
 	eRect animatedWindowDestRect(const eRect& source, float visible_progress, bool show, int animation, float* alpha = 0) const;

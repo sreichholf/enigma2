@@ -15,6 +15,8 @@ Licensed under GPLv2.
 #include <lib/gui/ewindowstyleskinned.h>
 #include <lib/actions/action.h>
 #include <lib/base/nconfig.h>
+#include <algorithm>
+#include <cstdlib>
 #ifdef DREAMNEXTGEN
 #include <lib/driver/inputdevicemanager.h>
 #endif
@@ -611,12 +613,14 @@ int eListbox::event(int event, void *data, void *data2)
 			ePoint absolutePosition = getAbsolutePosition();
 			eRect from = m_selection_animation_from;
 			eRect to = m_selection_animation_to;
+			eRect viewport = m_selection_animation_viewport;
 			from.moveBy(absolutePosition);
 			to.moveBy(absolutePosition);
+			viewport.moveBy(absolutePosition);
 			gRGB selectionColor = style->getColor(eWindowStyleSkinned::colListboxBackgroundSelected);
 			if (m_style.is_set.background_color_selected)
 				selectionColor = m_style.m_background_color_selected;
-			painter.sendListboxAnimation(from, to, selectionColor,
+			painter.sendListboxAnimation(from, to, viewport, m_selection_animation_scroll_delta, m_selection_animation_kind, selectionColor,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_colors[1] : std::vector<gRGB>(),
 				m_style.m_gradient_set[1] ? m_style.m_gradient_direction[1] : 0,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_alphablend[1] : false,
@@ -1531,8 +1535,10 @@ void eListbox::moveSelection(int dir)
 	int oldTop = m_top;
 	int oldLeft = m_left;
 	int oldSel = m_selected;
+	/* a fast second key may cancel the in-flight animation, so start from the
+	   last target rather than jumping back to the original origin */
 	const eRect oldSelectionRect = m_selection_animation_pending
-		? m_selection_animation_from
+		? m_selection_animation_to
 		: eRect(getItemPostion(oldSel), eSize(m_style.m_selection_width, m_style.m_selection_height));
 	int prevSel = oldSel;
 	int newSel;
@@ -1890,12 +1896,31 @@ void eListbox::moveSelection(int dir)
 		const eRect listRect(ePoint(0, 0), size());
 		const bool oldVisible = oldSelectionRect == (oldSelectionRect & listRect);
 		const bool newVisible = newSelectionRect == (newSelectionRect & listRect);
-		const bool viewportStable = oldTop == m_top && oldLeft == m_left;
-		if (animateSelection && viewportStable && !oldSelectionRect.empty() && !newSelectionRect.empty() && oldVisible && newVisible &&
-			(oldSelectionRect.x() != newSelectionRect.x() || oldSelectionRect.y() != newSelectionRect.y()))
+		const bool viewportMoved = oldTop != m_top || oldLeft != m_left;
+		const int stepX = m_itemwidth + m_spacing.x();
+		const int stepY = m_itemheight + m_spacing.y();
+		const ePoint scrollDelta((oldLeft - m_left) * stepX, (oldTop - m_top) * stepY);
+		const bool positionChanged = oldSelectionRect.x() != newSelectionRect.x() || oldSelectionRect.y() != newSelectionRect.y();
+		/* Only animate moves of one item/viewport step. A page jump or a
+		   wraparound would otherwise slide the bar across every entry between
+		   the old and new selection. Those should snap like a classic listbox. */
+		const int barDx = std::abs(newSelectionRect.x() - oldSelectionRect.x());
+		const int barDy = std::abs(newSelectionRect.y() - oldSelectionRect.y());
+		const int viewDx = std::abs(m_left - oldLeft);
+		const int viewDy = std::abs(m_top - oldTop);
+		const bool oneStep = barDx <= std::max(1, stepX) && barDy <= std::max(1, stepY) &&
+			viewDx <= 1 && viewDy <= 1;
+		/* focus: move the bar only when both endpoints are visible.
+		   scroll: animate even when the new selection is off-screen, the renderer clips to the viewport. */
+		const bool animate = animateSelection && oneStep && !oldSelectionRect.empty() && !newSelectionRect.empty() &&
+			(viewportMoved || (oldVisible && newVisible && positionChanged));
+		if (animate)
 		{
 			m_selection_animation_from = oldSelectionRect;
 			m_selection_animation_to = newSelectionRect;
+			m_selection_animation_viewport = eRect(ePoint(0, 0), size());
+			m_selection_animation_scroll_delta = scrollDelta;
+			m_selection_animation_kind = viewportMoved ? 1 : 0;
 			m_selection_animation_pending = true;
 		}
 		else
