@@ -334,7 +334,12 @@ With a scene FBO each animation frame is composed from the old and new scene
 textures. On DreamNextGen this is drawn straight into the back fb0 page with
 a top-down viewport and projection and shown with a pan; elsewhere it goes to
 the window surface. Without a scene FBO but with preserved swap, only the
-damaged area is redrawn per frame (`E2EGL_ANIMATION_DAMAGE`).
+damaged area is redrawn per frame (`E2EGL_ANIMATION_DAMAGE`): the animated
+window bounds for window animations, and the bar union (or tile union for grid
+selection zoom), viewport, or viewport plus scrollbar for listbox focus,
+scroll, page and selection-zoom animations. Builds that keep
+a scene FBO (host SDL/Wayland, DreamNextGen, devices without preserved swap)
+keep the full-frame composition.
 
 ### Window animation types
 
@@ -463,7 +468,7 @@ All variables are read once at first use.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `E2EGL_ANIMATION_DAMAGE` | on | Unset, empty or anything but `0`: window animations without a scene FBO but with preserved swap redraw only the damaged area per frame. `0` redraws the full frame. |
+| `E2EGL_ANIMATION_DAMAGE` | on | Unset, empty or anything but `0`: window and listbox animations without a scene FBO but with preserved swap redraw only the damaged area per frame. `0` redraws the full frame. |
 | `E2EGL_DREAMBCM_WINDOW` | unset | Dreambox BCM: unset, empty, `0`, `none` or `null` passes a null native window to `eglCreateWindowSurface` (driver default window); any other value passes an `fbdev_window` with the surface size. |
 | `E2EGL_GPIXMAP_GLES` | on | A value starting with `0`, `n`, `N`, `f` or `F` disables the GPU path for `gPixmap` offscreen drawing. |
 | `E2EGL_NXPL_RELEASE_NXPL` | off | NXPL: non-empty and not starting with `0` destroys the native window, unregisters the display and leaves the platform at shutdown; otherwise teardown is skipped. |
