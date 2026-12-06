@@ -248,8 +248,10 @@ struct gOpcode
 			ePoint scrollDelta;
 			// Scrollbar rect held fixed while a page slide runs underneath.
 			eRect scrollbarRect;
-			enum { focus = 0, scroll = 1, pageScroll = 2 } kind;
+			enum { focus = 0, scroll = 1, pageScroll = 2, selectionZoom = 3 } kind;
 			int durationMs = 0;
+			// For selectionZoom: normal cell scale, 1 / skin selectionZoom.
+			float normalScale = 1.0f;
 			gRGB backgroundColor;
 			std::vector<gRGB> gradientColors;
 			uint8_t gradientOrientation;
@@ -437,7 +439,7 @@ public:
 	void sendWindowAnimation(bool show, ePoint point, eSize size, int animation, int durationMs, gAnimationToken completion);
 	void sendListboxAnimation(const eRect &from, const eRect &to, const eRect &viewport, const ePoint &scrollDelta, uint8_t kind,
 		const eRect &scrollbarRect, const gRGB &backgroundColor, const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
-		int radius, uint8_t radiusEdges, gPixmap *selectionPixmap, int durationMs);
+		int radius, uint8_t radiusEdges, gPixmap *selectionPixmap, int durationMs, float normalScale = 1.0f);
 
 	/* Returns the underlying DC so widgets can query e.g. isHardwareAccelerated()
 	 * at paint time without reaching into private members. */

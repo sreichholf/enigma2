@@ -617,6 +617,7 @@ private:
 	eRect m_selection_animation_viewport;
 	ePoint m_selection_animation_scroll_delta;
 	uint8_t m_selection_animation_kind = 0;
+	float m_selection_animation_normal_scale = 1.0f;
 	/* duration chosen once per animation and shared by slider and renderer */
 	int m_selection_animation_duration_ms = 0;
 	/* set by a page slide so updateScrollBar animates */
