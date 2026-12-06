@@ -3,6 +3,8 @@
 
 #include <lib/python/python.h>
 #include <lib/gui/elistbox.h>
+#include <map>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -102,7 +104,13 @@ protected:
 class eListboxPythonConfigContent : public eListboxPythonStringContent
 {
 public:
+	eListboxPythonConfigContent();
+	~eListboxPythonConfigContent() override;
 	void paint(gPainter &painter, eWindowStyle &style, const ePoint &offset, int selected) override;
+	void prepareValueAnimation();
+	void startValueAnimation(int direction);
+	void cancelValueAnimation();
+	void stopValueAnimation();
 	void setSeperation(int sep) { m_seperation = sep; }
 	int getEntryLeftOffset();
 	int getHeaderLeftOffset();
@@ -120,6 +128,18 @@ private:
 	int m_slider_height = 10; // height of the filled slider bar in pixels
 	int m_slider_space = 2;   // spacing between slider bar and its frame in pixels
 	std::map<int, int> m_text_offset;
+
+	ePtr<eTimer> m_value_anim_timer;
+	std::map<int, std::string> m_last_value_text;
+	std::string m_value_anim_old_text;
+	int m_value_anim_cursor = -1;
+	int m_value_anim_direction = 0;
+	unsigned long long m_value_anim_started = 0;
+	unsigned long long m_value_anim_duration_us = 140000;
+	bool m_value_anim_active = false;
+	bool m_value_anim_prepared = false;
+
+	void valueAnimationTick();
 };
 
 class eListboxPythonMultiContent : public eListboxPythonStringContent
