@@ -30,6 +30,7 @@ class ConfigList(GUIComponent):
 		self.timer = eTimer()
 		self.onSelectionChanged = []
 		self.current = None
+		self._handlingConfigKey = False
 
 	def execBegin(self):
 		rcinput = eRCInput.getInstance()
@@ -41,6 +42,7 @@ class ConfigList(GUIComponent):
 		rcinput.setKeyboardMode(rcinput.kmNone)
 		self.timer.stop()
 		self.timer.callback.remove(self.timeout)
+		self.l.cancelValueAnimation()
 
 	def timeout(self):
 		self.handleKey(ActionKeys.TIMEOUT)
@@ -56,6 +58,8 @@ class ConfigList(GUIComponent):
 		instance.setContent(None)
 
 	def selectionChanged(self):
+		if not self._handlingConfigKey:
+			self.l.cancelValueAnimation()
 		if isinstance(self.current, tuple) and len(self.current) >= 2:
 			self.current[1].onDeselect(self.session)
 		self.current = self.getCurrent(full=False)
@@ -75,11 +79,30 @@ class ConfigList(GUIComponent):
 	def handleKey(self, key, callback=None):
 		selection = self.getCurrent(full=False)
 		if selection and selection[1].enabled and not selection[1].isReadOnly():
-			changed = selection[1].handleKey(key, callback)
-			self.invalidateCurrent()
-			if key in ActionKeys.NUMBERS:
-				self.timer.start(1000, 1)
-			return changed
+			animate = False
+			if key in (ActionKeys.LEFT, ActionKeys.RIGHT):
+				animation = getattr(config.misc, "animation", None)
+				listboxAnimation = getattr(animation, "listbox", None)
+				animate = listboxAnimation is not None and listboxAnimation.value
+			self._handlingConfigKey = animate
+			try:
+				if animate:
+					self.l.prepareValueAnimation()
+				before = getattr(selection[1], "value", None)
+				changed = selection[1].handleKey(key, callback)
+				after = getattr(selection[1], "value", None)
+				valueChanged = after != before or bool(changed)
+				if animate:
+					if valueChanged:
+						self.l.startValueAnimation(-1 if key == ActionKeys.LEFT else 1)
+					else:
+						self.l.cancelValueAnimation()
+				self.invalidateCurrent()
+				if key in ActionKeys.NUMBERS:
+					self.timer.start(1000, 1)
+				return changed
+			finally:
+				self._handlingConfigKey = False
 		return False
 
 	def toggle(self):

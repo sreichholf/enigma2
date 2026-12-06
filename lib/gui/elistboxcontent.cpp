@@ -19,10 +19,31 @@ Licensed under GPLv2.
 #include <lib/gdi/epng.h>
 #include <lib/base/esimpleconfig.h>
 #include <lib/gui/ewindowstyleskinned.h>
+#include <algorithm>
 #include <sstream>
+#include <time.h>
 
 // Width used for unbounded text measurement (wider than any real screen)
 static constexpr int TEXT_MEASURE_MAX_WIDTH = 8000;
+
+namespace
+{
+	unsigned long long valueAnimationNowUs()
+	{
+		timespec now = {};
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		return static_cast<unsigned long long>(now.tv_sec) * 1000000ULL + now.tv_nsec / 1000ULL;
+	}
+
+	float valueAnimationSmoothstep(float t)
+	{
+		if (t <= 0.0f)
+			return 0.0f;
+		if (t >= 1.0f)
+			return 1.0f;
+		return t * t * (3.0f - 2.0f * t);
+	}
+}
 
 // Maximum pixmap size in pixels for scroll cache (protects low-memory devices)
 static constexpr int MAX_SCROLL_PIXMAP_PIXELS = 1'000'000;
@@ -1001,6 +1022,81 @@ void eListboxPythonStringContent::updateScrollPosition() {
 
 //////////////////////////////////////
 
+eListboxPythonConfigContent::eListboxPythonConfigContent()
+{
+}
+
+eListboxPythonConfigContent::~eListboxPythonConfigContent()
+{
+	stopValueAnimation();
+}
+
+void eListboxPythonConfigContent::stopValueAnimation()
+{
+	m_value_anim_active = false;
+	m_value_anim_prepared = false;
+	m_value_anim_cursor = -1;
+	m_value_anim_direction = 0;
+	m_value_anim_old_text.clear();
+	if (m_value_anim_timer && m_value_anim_timer->isActive())
+		m_value_anim_timer->stop();
+}
+
+void eListboxPythonConfigContent::prepareValueAnimation()
+{
+	int cursor = cursorGet();
+	auto it = m_last_value_text.find(cursor);
+	if (it == m_last_value_text.end())
+	{
+		cancelValueAnimation();
+		return;
+	}
+
+	m_value_anim_old_text = it->second;
+	m_value_anim_cursor = cursor;
+	m_value_anim_direction = 0;
+	m_value_anim_prepared = true;
+}
+
+void eListboxPythonConfigContent::startValueAnimation(int direction)
+{
+	if (!m_value_anim_prepared || m_value_anim_cursor < 0)
+		return;
+
+	m_value_anim_direction = direction > 0 ? 1 : -1;
+	m_value_anim_started = valueAnimationNowUs();
+	m_value_anim_active = true;
+	m_value_anim_prepared = false;
+
+	if (!m_value_anim_timer)
+	{
+		m_value_anim_timer = eTimer::create(eApp);
+		CONNECT(m_value_anim_timer->timeout, eListboxPythonConfigContent::valueAnimationTick);
+	}
+	m_value_anim_timer->start(16, false);
+
+	if (m_listbox)
+		m_listbox->redrawItemByIndex(m_value_anim_cursor);
+}
+
+void eListboxPythonConfigContent::cancelValueAnimation()
+{
+	stopValueAnimation();
+}
+
+void eListboxPythonConfigContent::valueAnimationTick()
+{
+	int cursor = m_value_anim_cursor;
+	unsigned long long elapsed = valueAnimationNowUs() - m_value_anim_started;
+	float progress = m_value_anim_duration_us ? static_cast<float>(elapsed) / static_cast<float>(m_value_anim_duration_us) : 1.0f;
+	if (progress >= 1.0f)
+	{
+		stopValueAnimation();
+	}
+	if (m_listbox && cursor >= 0)
+		m_listbox->redrawItemByIndex(cursor);
+}
+
 void eListboxPythonConfigContent::paint(gPainter &painter, eWindowStyle &style, const ePoint &offset, int selected)
 {
 	ePtr<gFont> fnt;
@@ -1334,6 +1430,7 @@ void eListboxPythonConfigContent::paint(gPainter &painter, eWindowStyle &style, 
 				{
 					if (!strcmp(atype, "text") || !strcmp(atype, "mtext"))
 					{
+						bool isMtext = !strcmp(atype, "mtext");
 						ePyObject pvalue = PyTuple_GET_ITEM(value, 1);
 						const char *text = (pvalue && PyUnicode_Check(pvalue)) ? PyUnicode_AsUTF8(pvalue) : "<not-a-string>";
 						painter.setFont(fnt2);
@@ -1343,7 +1440,7 @@ void eListboxPythonConfigContent::paint(gPainter &painter, eWindowStyle &style, 
 						if (m_text_offset.find(cursor) == m_text_offset.end())
 							m_text_offset[cursor] = 0;
 
-						if (!strcmp(atype, "mtext"))
+						if (isMtext)
 						{
 							if (PyTuple_Size(value) >= 3)
 							{
@@ -1371,11 +1468,70 @@ void eListboxPythonConfigContent::paint(gPainter &painter, eWindowStyle &style, 
 						   Label is already clipped to labelMaxWidth so there is no overlap. */
 						eRect valueRect(ePoint(offset.x() + leftOffset, offset.y()),
 						                eSize(m_itemsize.width() - 2 * leftOffset, m_itemsize.height()));
-						painter.renderText(valueRect, text, alphablendflag | flags | gPainter::RT_VALIGN_CENTER, border_color, border_size, markedpos, &m_text_offset[cursor]);
+						/* Keep the outgoing value out of the label column. For right-aligned
+						   values the clip starts where the label ends; left-aligned values
+						   (empty label) may use the full row. */
+						eRect valueClip(valueRect);
+						if (!value_alignment_left && labelrect.right() > valueRect.x())
+							valueClip.setLeft(std::min(labelrect.right(), valueRect.right() - 1));
+						bool valueAnimated = false;
+						if (!isMtext && m_value_anim_active && cursor == m_value_anim_cursor && m_value_anim_direction != 0)
+						{
+							unsigned long long elapsed = valueAnimationNowUs() - m_value_anim_started;
+							float progress = m_value_anim_duration_us ? static_cast<float>(elapsed) / static_cast<float>(m_value_anim_duration_us) : 1.0f;
+							if (progress >= 1.0f || m_value_anim_old_text == text)
+							{
+								stopValueAnimation();
+							}
+							else if (valueClip.width() > 0)
+							{
+								float eased = valueAnimationSmoothstep(progress);
+								auto measureValue = [&](const std::string &valueText) -> int
+								{
+									if (valueText.empty())
+										return 0;
+									ePtr<eTextPara> para = new eTextPara(eRect(0, 0, TEXT_MEASURE_MAX_WIDTH, m_itemsize.height()));
+									para->setFont(fnt2);
+									para->renderString(valueText.c_str(), 0);
+									return para->getBoundBox().width();
+								};
+								int oldWidth = measureValue(m_value_anim_old_text);
+								int newWidth = measureValue(text);
+								int slide = std::max(valueClip.width(), std::max(oldWidth, newWidth) + 8);
+								int shift = static_cast<int>(eased * slide + 0.5f);
+								int base = value_alignment_left ? valueClip.x() : valueClip.right();
+								int oldX = base - (value_alignment_left ? 0 : oldWidth) - m_value_anim_direction * shift;
+								int newX = base - (value_alignment_left ? 0 : newWidth) + m_value_anim_direction * (slide - shift);
+								int animFlags = alphablendflag | gPainter::RT_HALIGN_LEFT | gPainter::RT_VALIGN_CENTER;
+								painter.clip(valueClip);
+								painter.renderText(eRect(ePoint(oldX, valueRect.y()), eSize(oldWidth + 8, valueRect.height())), m_value_anim_old_text, animFlags, border_color, border_size, -1, &m_text_offset[cursor]);
+								painter.renderText(eRect(ePoint(newX, valueRect.y()), eSize(newWidth + 8, valueRect.height())), text, animFlags, border_color, border_size, -1, &m_text_offset[cursor]);
+								painter.clippop();
+								/* Track the target so a key repeat during the
+								   animation starts from the latest value. */
+								m_last_value_text[cursor] = text;
+								valueAnimated = true;
+							}
+							else
+								stopValueAnimation();
+						}
+						if (!valueAnimated)
+						{
+							painter.renderText(valueRect, text, alphablendflag | flags | gPainter::RT_VALIGN_CENTER, border_color, border_size, markedpos, &m_text_offset[cursor]);
+							if (isMtext)
+							{
+								if (m_value_anim_active && cursor == m_value_anim_cursor)
+									stopValueAnimation();
+								m_last_value_text.erase(cursor);
+							}
+							else
+								m_last_value_text[cursor] = text;
+						}
 						/* pvalue is borrowed */
 					}
 					else if (!strcmp(atype, "slider"))
 					{
+						m_last_value_text.erase(cursorGet());
 
 						ePyObject pvalue = PyTuple_GET_ITEM(value, 1);
 						ePyObject pmin = PyTuple_GET_ITEM(value, 2);
@@ -1435,6 +1591,7 @@ void eListboxPythonConfigContent::paint(gPainter &painter, eWindowStyle &style, 
 					}
 					else if (!strcmp(atype, "pixmap"))
 					{
+						m_last_value_text.erase(cursorGet());
 						ePyObject data;
 						ePyObject ppixmap = PyTuple_GET_ITEM(value, 1);
 
