@@ -345,7 +345,8 @@ private:
 	void queueSelectionTransition(const gOpcode* op);
 	bool runPendingSelectionTransition();
 	void drawSelectionBar(const eRect& area, const SelectionTransition& animation);
-	void drawSelectionTransitionFrame(GLuint oldFrame, GLuint newFrame, const SelectionTransition& selection, float progress);
+	void drawSelectionTransitionFrame(GLuint oldFrame, GLuint newFrame, const SelectionTransition& selection, float progress, const eRect* clip = nullptr);
+	bool canAnimateWithDamage(const EventAnimation& animation) const;
 	void copiedTextureSize(GLuint texture, int& width, int& height) const;
 	void drawCopiedFrameTexture(GLuint texture, const eRect& dest, const eRect& source, float alpha, bool blend);
 	eRect animatedWindowDestRect(const eRect& source, float visible_progress, bool show, int animation, float* alpha = 0) const;

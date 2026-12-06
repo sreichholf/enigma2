@@ -3717,12 +3717,14 @@ void gEGLDC::drawSelectionBar(const eRect& area, const SelectionTransition& anim
 	glDisable(GL_BLEND);
 }
 
-void gEGLDC::drawSelectionTransitionFrame(GLuint oldFrame, GLuint newFrame, const SelectionTransition& selection, float progress)
+void gEGLDC::drawSelectionTransitionFrame(GLuint oldFrame, GLuint newFrame, const SelectionTransition& selection, float progress, const eRect* clip)
 {
 	const eRect fullFrame(0, 0, m_width, m_height);
 	const eRect& from = selection.from;
 	const eRect& to = selection.to;
-	drawCopiedFrameTexture(newFrame, fullFrame, fullFrame, 1.0f, false);
+	// Clip the base blit to the damage rect so stats match the pixels drawn.
+	const eRect base = (clip && !clip->empty()) ? *clip : fullFrame;
+	drawCopiedFrameTexture(newFrame, base, base, 1.0f, false);
 
 	if (selection.kind == gOpcode::para::plistboxAnimation::pageScroll) {
 		// Slide old and new pages in opposite directions inside the viewport.
@@ -4032,6 +4034,12 @@ void gEGLDC::abortEventAnimation()
 		animation.is_selection, animation.frames, e2eglNowUs() - animation.started);
 }
 
+bool gEGLDC::canAnimateWithDamage(const EventAnimation& animation) const {
+	// Only where preserved swap is trusted for dirty-region repaints.
+	// Scene-FBO builds keep the full-frame path.
+	return animation.is_selection && !animation.scene && m_preserved_swap && e2eglAnimationDamageEnabled();
+}
+
 void gEGLDC::renderAnimationFrame()
 {
 	std::lock_guard<std::recursive_mutex> lock(m_egl_mutex);
@@ -4053,12 +4061,36 @@ void gEGLDC::renderAnimationFrame()
 	const eRect fullFrame(0, 0, m_width, m_height);
 	if (animation.scene)
 		bindAnimationFramebuffer();
-	glDisable(GL_SCISSOR_TEST);
+
+	// The preserved back buffer holds the previous frame; clear only the change.
+	eRect damage;
+	if (canAnimateWithDamage(animation)) {
+		const SelectionTransition& selection = animation.selection;
+		const eRect viewport = clampToScreen(selection.viewport);
+		if (selection.kind == gOpcode::para::plistboxAnimation::pageScroll) {
+			damage = viewport;
+			if (!selection.scrollbar_rect.empty())
+				damage |= clampToScreen(selection.scrollbar_rect);
+		} else if (selection.kind == gOpcode::para::plistboxAnimation::scroll) {
+			damage = viewport;
+		} else {
+			damage = clampToScreen(selection.from | selection.to);
+			if (!viewport.empty())
+				damage &= viewport;
+		}
+		damage &= fullFrame;
+	}
+	if (damage.empty())
+		glDisable(GL_SCISSOR_TEST);
+	else {
+		glEnable(GL_SCISSOR_TEST);
+		setGlScissor(damage);
+	}
 	glClearColor(0, 0, 0, 0);
 	glClear(GL_COLOR_BUFFER_BIT);
 	++m_frame_stats.clear_ops;
 	++m_frame_stats.clear_rects;
-	m_frame_stats.clear_pixels += rectPixels(fullFrame);
+	m_frame_stats.clear_pixels += rectPixels(damage.empty() ? fullFrame : damage);
 	if (animation.compact) {
 		const float progress = easeOut(t);
 		const float visible = animation.show ? progress : 1.0f - progress;
@@ -4071,7 +4103,7 @@ void gEGLDC::renderAnimationFrame()
 	} else if (animation.is_selection) {
 		const SelectionTransition& selection = animation.selection;
 		const float progress = easeInOut(t);
-		drawSelectionTransitionFrame(animation.oldFrame, animation.newFrame, selection, progress);
+		drawSelectionTransitionFrame(animation.oldFrame, animation.newFrame, selection, progress, &damage);
 	} else {
 		const float progress = easeOut(t);
 		drawCopiedFrameTexture(animation.show ? animation.oldFrame : animation.newFrame, fullFrame, fullFrame, 1.0f, false);
@@ -4079,6 +4111,8 @@ void gEGLDC::renderAnimationFrame()
 			animation.show ? progress : 1.0f - progress, animation.show, animation.style);
 	}
 	glDisable(GL_BLEND);
+	if (!damage.empty())
+		glDisable(GL_SCISSOR_TEST);
 	m_frame_stats.draw_us += e2eglNowUs() - started;
 	if (animation.scene) {
 		if (presentAnimationFrame())
