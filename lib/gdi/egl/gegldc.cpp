@@ -3626,6 +3626,7 @@ void gEGLDC::queueSelectionTransition(const gOpcode* op) {
 	if (s_egl_animation_listbox && !m_pending_window_animation.active && !m_scene_animation_old_valid) {
 		const bool scroll = info->kind == gOpcode::para::plistboxAnimation::scroll;
 		const bool page_scroll = info->kind == gOpcode::para::plistboxAnimation::pageScroll;
+		const bool zoom = info->kind == gOpcode::para::plistboxAnimation::selectionZoom;
 		const eRect from = clampToScreen(info->from);
 		const eRect to = clampToScreen(info->to);
 		const eRect viewport = clampToScreen(info->viewport);
@@ -3647,8 +3648,10 @@ void gEGLDC::queueSelectionTransition(const gOpcode* op) {
 				m_pending_selection_transition.scroll_delta = info->scrollDelta;
 				m_pending_selection_transition.scrollbar_rect = info->scrollbarRect;
 				m_pending_selection_transition.kind = (uint8_t)(page_scroll ? gOpcode::para::plistboxAnimation::pageScroll :
-					(scroll ? gOpcode::para::plistboxAnimation::scroll : gOpcode::para::plistboxAnimation::focus));
+					(scroll ? gOpcode::para::plistboxAnimation::scroll :
+						(zoom ? gOpcode::para::plistboxAnimation::selectionZoom : gOpcode::para::plistboxAnimation::focus)));
 				m_pending_selection_transition.duration_ms = info->durationMs;
+				m_pending_selection_transition.normal_scale = info->normalScale;
 				m_pending_selection_transition.background_color = info->backgroundColor;
 				m_pending_selection_transition.gradient_colors = info->gradientColors;
 				m_pending_selection_transition.gradient_orientation = info->gradientOrientation;
@@ -3669,6 +3672,13 @@ void gEGLDC::queueSelectionTransition(const gOpcode* op) {
 	if (info->selectionPixmap)
 		info->selectionPixmap->Release();
 	delete info;
+}
+
+static eRect scaledRectAroundCentre(const eRect& rect, float scale) {
+	const int width = std::max(1, (int)lroundf(rect.width() * scale));
+	const int height = std::max(1, (int)lroundf(rect.height() * scale));
+	const ePoint centre = rect.center();
+	return eRect(centre.x() - width / 2, centre.y() - height / 2, width, height);
 }
 
 void gEGLDC::drawSelectionBar(const eRect& area, const SelectionTransition& animation) {
@@ -3739,6 +3749,41 @@ void gEGLDC::drawSelectionTransitionFrame(GLuint oldFrame, GLuint newFrame, cons
 		const eRect scrollbar = selection.scrollbar_rect;
 		if (!scrollbar.empty())
 			drawCopiedFrameTexture(newFrame, scrollbar, scrollbar, 1.0f, false);
+		return;
+	}
+
+	if (selection.kind == gOpcode::para::plistboxAnimation::selectionZoom) {
+		// Scale the selected tile as one opaque image; clear `to` from oldFrame.
+		if (!to.empty())
+			drawCopiedFrameTexture(oldFrame, to, to, 1.0f, false);
+		// Patch the cell overlap from the unselected new cell; keeps the seam gray.
+		const eRect overlap = from & to;
+		if (!overlap.empty()) {
+			eRect seam = overlap;
+			const int dx = to.x() - from.x();
+			const int dy = to.y() - from.y();
+			if (dx > 0)
+				seam.moveBy(overlap.width() + 1, 0);
+			else if (dx < 0)
+				seam.moveBy(-(overlap.width() + 1), 0);
+			if (dy > 0)
+				seam.moveBy(0, overlap.height() + 1);
+			else if (dy < 0)
+				seam.moveBy(0, -(overlap.height() + 1));
+			seam &= to;
+			if (seam.size() == overlap.size())
+				drawCopiedFrameTexture(oldFrame, overlap, seam, 1.0f, false);
+		}
+		// Zoom between normal and selected size; fade only at the ends.
+		const float normal_scale = clampFloat(selection.normal_scale, 0.1f, 1.0f);
+		const float old_scale = 1.0f - (1.0f - normal_scale) * progress;
+		const float old_alpha = progress <= 0.85f ? 1.0f : (1.0f - progress) / 0.15f;
+		if (old_alpha > 0.01f)
+			drawCopiedFrameTexture(oldFrame, scaledRectAroundCentre(from, old_scale), from, old_alpha, true);
+		const float new_scale = normal_scale + (1.0f - normal_scale) * progress;
+		const float new_alpha = progress >= 0.15f ? 1.0f : progress / 0.15f;
+		if (new_alpha > 0.01f)
+			drawCopiedFrameTexture(newFrame, scaledRectAroundCentre(to, new_scale), to, new_alpha, true);
 		return;
 	}
 

@@ -96,9 +96,10 @@ private:
 		ePoint scroll_delta;
 		// Absolute scrollbar rect kept fixed while a page slide runs underneath.
 		eRect scrollbar_rect;
-		// 0 = focus, 1 = scroll, 2 = page slide (opcode enum).
+		// 0 = focus, 1 = scroll, 2 = page slide, 3 = selection zoom.
 		uint8_t kind;
 		int duration_ms;
+		float normal_scale;
 		gRGB background_color;
 		std::vector<gRGB> gradient_colors;
 		uint8_t gradient_orientation;
@@ -107,7 +108,7 @@ private:
 		uint8_t radius_edges;
 		ePtr<gPixmap> selection_pixmap;
 		SelectionTransition() : active(false), from(eRect()), to(eRect()), viewport(eRect()), scroll_delta(ePoint()),
-			scrollbar_rect(eRect()), kind(0), duration_ms(0), background_color(gRGB()), gradient_orientation(0), gradient_alpha_blend(false), radius(0), radius_edges(0) {}
+			scrollbar_rect(eRect()), kind(0), duration_ms(0), normal_scale(1.0f), background_color(gRGB()), gradient_orientation(0), gradient_alpha_blend(false), radius(0), radius_edges(0) {}
 	};
 
 	SelectionTransition m_pending_selection_transition;

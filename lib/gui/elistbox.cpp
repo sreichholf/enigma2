@@ -651,7 +651,7 @@ int eListbox::event(int event, void *data, void *data2)
 				m_style.m_gradient_set[1] ? m_style.m_gradient_direction[1] : 0,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_alphablend[1] : false,
 				m_style.cornerRadius(1), m_style.cornerRadiusEdges(1), m_style.m_selection,
-				m_selection_animation_duration_ms);
+				m_selection_animation_duration_ms, m_selection_animation_normal_scale);
 			m_selection_animation_pending = false;
 		}
 
@@ -1989,8 +1989,10 @@ void eListbox::moveSelection(int dir)
 			m_selection_animation_to = newSelectionRect;
 			m_selection_animation_viewport = eRect(ePoint(0, 0), size());
 			m_selection_animation_scroll_delta = scrollDelta;
+			const bool grid_zoom = isGrid && m_style.m_selection_zoom > 1.0f;
 			m_selection_animation_kind = viewportMoved ? gOpcode::para::plistboxAnimation::scroll :
-				gOpcode::para::plistboxAnimation::focus;
+				(grid_zoom ? gOpcode::para::plistboxAnimation::selectionZoom : gOpcode::para::plistboxAnimation::focus);
+			m_selection_animation_normal_scale = grid_zoom ? 1.0f / m_style.m_selection_zoom : 1.0f;
 			m_selection_animation_duration_ms = listboxAnimationDurationMs();
 			m_scrollbar_animation_pending = false;
 			m_selection_animation_pending = true;
