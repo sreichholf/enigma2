@@ -114,6 +114,7 @@ private:
 		GLuint newFrame = 0;
 		eRect source;
 		std::shared_ptr<const gAnimationEffect> effect;
+		eRect damage;        // empty = full frame
 		unsigned long long started = 0;
 		int durationMs = 0;
 		int style = 0;
@@ -128,6 +129,7 @@ private:
 	bool startEventAnimation(GLuint oldFrame, GLuint newFrame, bool scene, const eRect& source, bool show, int durationMs, std::shared_ptr<const gAnimationEffect> effect, int style = 0, bool compact = false, gAnimationToken completion = {});
 	void finishEventAnimation(bool present);
 	void abortEventAnimation();
+	bool canAnimateWithDamage(const EventAnimation& animation) const;
 	GLuint m_compactOld = 0;
 	GLuint m_compactNew = 0;
 	bool captureCompactTexture(GLuint& texture, const eRect& source);
