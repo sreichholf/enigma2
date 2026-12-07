@@ -337,9 +337,10 @@ private:
 	void captureCurrentFrameAsLast();
 	void capturePresentedFrame();
 	void restoreFrameIfNeeded();
-	void executeWindowAnimationOpcode(const gOpcode* op, bool show);
+	void queueWindowAnimation(const gAnimationSpec& spec);
 	bool runPendingWindowAnimation();
-	void queueSelectionTransition(const gOpcode* op);
+	void queueSelectionTransition(const gAnimationSpec& spec);
+	void queueAnimation(const gOpcode* op);
 	bool runPendingSelectionTransition();
 	void drawBar(const eRect& area, const gBarStyle& bar);
 	void copiedTextureSize(GLuint texture, int& width, int& height) const;
@@ -390,6 +391,7 @@ private:
 	bool supportsShowHideAnimations() const override { return true; }
 	bool supportsContentAnimations() const override { return true; }
 	bool supportsListboxAnimations() const override;
+	bool supportsAnimation(gAnimationKind kind) const override;
 	void fillTextBackground(const gRegion& clip) override;
 	void renderGlyph(const ePoint& pos, gPixmap* glyph_mask, const gRGB& color, const gRegion* textClip = nullptr) override;
 	void enableSpinner() override;

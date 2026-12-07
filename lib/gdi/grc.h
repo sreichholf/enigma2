@@ -53,6 +53,36 @@ public:
 	void transfer() { token.reset(); }
 };
 
+enum class gAnimationKind {
+	Window,
+	Selection,
+};
+
+struct gAnimationWindowSpec {
+	eRect rect;
+	bool show = true;
+	int style = -1;      // < 0: adaptive style
+	int durationMs = 0;
+};
+
+struct gAnimationSelectionSpec {
+	eRect from, to;
+	gRGB backgroundColor;
+	std::vector<gRGB> gradientColors;
+	uint8_t gradientOrientation = 0;
+	bool gradientAlphaBlend = false;
+	int radius = 0;
+	uint8_t radiusEdges = 0;
+	gPixmap* selectionPixmap = nullptr;
+};
+
+struct gAnimationSpec {
+	gAnimationKind kind = gAnimationKind::Window;
+	gAnimationToken completion;   // consumed by the window queue, or completed by the selection path
+	gAnimationWindowSpec window;
+	gAnimationSelectionSpec selection;
+};
+
 // Queued draws keep their images and budget reservation alive after widget close.
 struct gContentTransition {
 	ePtr<gPixmap> before, after;
@@ -115,9 +145,7 @@ struct gOpcode
 		shutdown,
 
 		setCompositing,
-		sendShow,
-		sendHide,
-		sendListboxAnimation,
+		startAnimation,
 		invoke,
 		blitTransition,
 	} opcode;
@@ -230,27 +258,7 @@ struct gOpcode
 
 		gCompositingData *setCompositing;
 
-		struct psetShowHideInfo
-		{
-			ePoint point;
-			eSize size;
-			int animation = -1;
-			int durationMs = 0;
-			gAnimationToken completion;
-		} *setShowHideInfo;
-
-		struct plistboxAnimation
-		{
-			eRect from;
-			eRect to;
-			gRGB backgroundColor;
-			std::vector<gRGB> gradientColors;
-			uint8_t gradientOrientation;
-			bool gradientAlphaBlend;
-			int radius;
-			uint8_t radiusEdges;
-			gPixmap *selectionPixmap;
-		} *listboxAnimation;
+		gAnimationSpec *animationSpec;
 
 		std::function<void()> *invoke;
 		struct pblitTransition {
@@ -425,6 +433,7 @@ public:
 	void setCompositing(gCompositingData *comp);
 
 	void flush();
+	void startAnimation(const gAnimationSpec &spec);
 	void sendShow(ePoint point, eSize size, int animation = -1, int durationMs = 0);
 	void sendHide(ePoint point, eSize size, int animation = -1, int durationMs = 0);
 	void sendWindowAnimation(bool show, ePoint point, eSize size, int animation, int durationMs, gAnimationToken completion);
@@ -499,6 +508,7 @@ public:
 	virtual bool supportsShowHideAnimations() const { return false; }
 	virtual bool supportsListboxAnimations() const { return false; }
 	virtual bool supportsContentAnimations() const { return false; }
+	virtual bool supportsAnimation(gAnimationKind kind) const { return false; }
 	// Render-thread deadlines allow animation frames without blocking queued UI work.
 	virtual unsigned long long animationFrameDeadlineUs() const { return 0; }
 	virtual void renderAnimationFrame() {}
