@@ -19,7 +19,9 @@ void gEGLDC::composeSelectionFrame(const gAnimationFrame& frame) {
 	const eRect& from = selection.from;
 	const eRect& to = selection.to;
 	const eRect moving(from.x() + (int)((to.x() - from.x()) * frame.progress), from.y() + (int)((to.y() - from.y()) * frame.progress), from.width(), from.height());
-	drawCopiedFrameTexture(frame.after, fullFrame, fullFrame, 1.0f, false);
+	// Outside the damage rect the preserved frame already holds this content.
+	const eRect base = frame.damage.empty() ? fullFrame : frame.damage;
+	drawCopiedFrameTexture(frame.after, base, base, 1.0f, false);
 	// The new frame already contains the old row unselected. Restore the
 	// destination from the old frame as well, then animate only the focus bar.
 	drawCopiedFrameTexture(frame.before, to, to, 1.0f, false);
