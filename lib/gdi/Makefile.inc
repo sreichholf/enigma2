@@ -62,6 +62,7 @@ if HAVE_EGL
 gdi_libenigma_gdi_a_SOURCES += \
 	gdi/egl/egl_config.cpp \
 	gdi/egl/egl_init.cpp \
+	gdi/egl/ganimationframe.cpp \
 	gdi/egl/shader/gadvanced_shader.cpp \
 	gdi/egl/shader/gshader.cpp \
 	gdi/egl/shader/gtext_shader.cpp \

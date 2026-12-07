@@ -3524,13 +3524,21 @@ bool gEGLDC::runPendingWindowAnimation() {
 		if (use_scene_frames)
 			bindAnimationFramebuffer();
 		glDisable(GL_SCISSOR_TEST);
+		gAnimationFrame frame;
+		frame.before = old_frame;
+		frame.after = new_frame;
+		frame.source = source;
+		frame.progress = progress;
+		frame.show = show;
+		frame.style = animation;
 		if (damage_only) {
 			eRect damage = animation == 14 ? stripedWindowDamageRect(source) : animatedWindowDestRect(source, visible_progress, show, animation);
 			damage = clampToScreen((damage | source) | previous_damage);
-			if (!damage.empty()) {
-				drawCopiedFrameTexture(show ? old_frame : new_frame, damage, damage, 1.0f, false);
-				drawAnimatedWindowTexture(show ? new_frame : old_frame, source, visible_progress, show, animation);
-			}
+			frame.damage = damage;
+			// Empty damage means nothing to redraw here; composeWindowFrame's
+			// empty-damage path draws the full frame, so only call it when set.
+			if (!damage.empty())
+				composeWindowFrame(frame);
 			previous_damage = damage;
 		} else {
 			{
@@ -3541,13 +3549,7 @@ bool gEGLDC::runPendingWindowAnimation() {
 			++m_frame_stats.clear_ops;
 			++m_frame_stats.clear_rects;
 			m_frame_stats.clear_pixels += rectPixels(full_frame);
-			if (show) {
-				drawCopiedFrameTexture(old_frame, full_frame, full_frame, 1.0f, false);
-				drawAnimatedWindowTexture(new_frame, source, visible_progress, true, animation);
-			} else {
-				drawCopiedFrameTexture(new_frame, full_frame, full_frame, 1.0f, false);
-				drawAnimatedWindowTexture(old_frame, source, visible_progress, false, animation);
-			}
+			composeWindowFrame(frame);
 		}
 
 		glDisable(GL_BLEND);
@@ -3673,7 +3675,9 @@ bool gEGLDC::runPendingSelectionTransition() {
 	if (!m_pending_selection_transition.active)
 		return false;
 
-	const SelectionTransition animation = m_pending_selection_transition;
+	SelectionTransition animation = m_pending_selection_transition;
+	animation.from = clampToScreen(animation.from);
+	animation.to = clampToScreen(animation.to);
 	m_pending_selection_transition.active = false;
 	m_pending_selection_transition.selection_pixmap = nullptr;
 	const bool use_scene_frames = m_scene_animation_old_valid && sceneFramebufferActive();
@@ -3683,8 +3687,8 @@ bool gEGLDC::runPendingSelectionTransition() {
 		return false;
 	}
 
-	const eRect from = clampToScreen(animation.from);
-	const eRect to = clampToScreen(animation.to);
+	const eRect& from = animation.from;
+	const eRect& to = animation.to;
 	if (from.empty() || to.empty() || from.size() != to.size() || from.topLeft() == to.topLeft()) {
 		if (use_scene_frames)
 			finishSceneFramebufferAnimation();
@@ -3731,9 +3735,6 @@ bool gEGLDC::runPendingSelectionTransition() {
 	for (float t = 0.0f;; t = animationProgress(animation_start_us, duration_ms)) {
 		const unsigned long long draw_start_us = e2eglNowUs();
 		const float progress = gAnimationEase(gAnimationEasingSmoothStep, t);
-		const int x = from.x() + (int)((to.x() - from.x()) * progress);
-		const int y = from.y() + (int)((to.y() - from.y()) * progress);
-		const eRect moving(x, y, from.width(), from.height());
 
 		if (use_scene_frames)
 			bindAnimationFramebuffer();
@@ -3743,19 +3744,12 @@ bool gEGLDC::runPendingSelectionTransition() {
 		++m_frame_stats.clear_ops;
 		++m_frame_stats.clear_rects;
 		m_frame_stats.clear_pixels += rectPixels(full_frame);
-		drawCopiedFrameTexture(new_frame, full_frame, full_frame, 1.0f, false);
-		// The new frame already contains the old row unselected. Restore the
-		// destination from the old frame as well, then animate only the focus bar.
-		drawCopiedFrameTexture(old_frame, to, to, 1.0f, false);
-		drawSelectionBar(moving, animation);
-		// Inside the old and new row the bar is taken from the frame that shows
-		// that row selected, so the row text stays on top of the bar.
-		const eRect moving_from = moving & from;
-		const eRect moving_to = moving & to;
-		if (!moving_from.empty())
-			drawCopiedFrameTexture(old_frame, moving_from, moving_from, 1.0f, false);
-		if (!moving_to.empty())
-			drawCopiedFrameTexture(new_frame, moving_to, moving_to, 1.0f, false);
+		gAnimationFrame frame;
+		frame.before = old_frame;
+		frame.after = new_frame;
+		frame.selection = &animation;
+		frame.progress = progress;
+		composeSelectionFrame(frame);
 		glDisable(GL_BLEND);
 		m_frame_stats.draw_us += e2eglNowUs() - draw_start_us;
 
@@ -3919,34 +3913,30 @@ void gEGLDC::renderAnimationFrame()
 	++m_frame_stats.clear_rects;
 	m_frame_stats.clear_pixels += rectPixels(fullFrame);
 	if (animation.compact) {
-		const float progress = gAnimationEase(gAnimationEasingEaseOut, t);
-		const float visible = animation.show ? progress : 1.0f - progress;
-		float alpha = visible;
-		const eRect moving = animatedWindowDestRect(animation.source, visible, animation.show, animation.style, &alpha);
-		drawCopiedFrameTexture(m_scene_frame_texture, fullFrame, fullFrame, 1.0f, false);
-		if (animation.show)
-			drawCompactTexture(animation.oldFrame, animation.source, 1.0f, false);
-		drawCompactTexture(animation.show ? animation.newFrame : animation.oldFrame, moving, alpha, true);
+		gAnimationFrame frame;
+		frame.before = animation.oldFrame;
+		frame.after = animation.newFrame;
+		frame.source = animation.source;
+		frame.progress = gAnimationEase(gAnimationEasingEaseOut, t);
+		frame.show = animation.show;
+		frame.style = animation.style;
+		composeCompactWindowFrame(frame);
 	} else if (animation.is_selection) {
-		const SelectionTransition& selection = animation.selection;
-		const eRect& from = selection.from;
-		const eRect& to = selection.to;
-		const float progress = gAnimationEase(gAnimationEasingSmoothStep, t);
-		const eRect moving(from.x() + (int)((to.x() - from.x()) * progress), from.y() + (int)((to.y() - from.y()) * progress), from.width(), from.height());
-		drawCopiedFrameTexture(animation.newFrame, fullFrame, fullFrame, 1.0f, false);
-		drawCopiedFrameTexture(animation.oldFrame, to, to, 1.0f, false);
-		drawSelectionBar(moving, selection);
-		const eRect movingFrom = moving & from;
-		const eRect movingTo = moving & to;
-		if (!movingFrom.empty())
-			drawCopiedFrameTexture(animation.oldFrame, movingFrom, movingFrom, 1.0f, false);
-		if (!movingTo.empty())
-			drawCopiedFrameTexture(animation.newFrame, movingTo, movingTo, 1.0f, false);
+		gAnimationFrame frame;
+		frame.before = animation.oldFrame;
+		frame.after = animation.newFrame;
+		frame.selection = &animation.selection;
+		frame.progress = gAnimationEase(gAnimationEasingSmoothStep, t);
+		composeSelectionFrame(frame);
 	} else {
-		const float progress = gAnimationEase(gAnimationEasingEaseOut, t);
-		drawCopiedFrameTexture(animation.show ? animation.oldFrame : animation.newFrame, fullFrame, fullFrame, 1.0f, false);
-		drawAnimatedWindowTexture(animation.show ? animation.newFrame : animation.oldFrame, animation.source,
-			animation.show ? progress : 1.0f - progress, animation.show, animation.style);
+		gAnimationFrame frame;
+		frame.before = animation.oldFrame;
+		frame.after = animation.newFrame;
+		frame.source = animation.source;
+		frame.progress = gAnimationEase(gAnimationEasingEaseOut, t);
+		frame.show = animation.show;
+		frame.style = animation.style;
+		composeWindowFrame(frame);
 	}
 	glDisable(GL_BLEND);
 	m_frame_stats.draw_us += e2eglNowUs() - started;

@@ -27,6 +27,32 @@
 class gEGLDCAutoInit;
 class fbClass;
 
+struct gSelectionTransition {
+	bool active;
+	eRect from;
+	eRect to;
+	gRGB background_color;
+	std::vector<gRGB> gradient_colors;
+	uint8_t gradient_orientation;
+	bool gradient_alpha_blend;
+	int radius;
+	uint8_t radius_edges;
+	ePtr<gPixmap> selection_pixmap;
+	gSelectionTransition() : active(false), from(eRect()), to(eRect()), background_color(gRGB()),
+		gradient_orientation(0), gradient_alpha_blend(false), radius(0), radius_edges(0) {}
+};
+
+struct gAnimationFrame {
+	GLuint before = 0;   // old content
+	GLuint after = 0;    // new content
+	eRect source;        // animated region
+	eRect damage;        // empty = full frame
+	const gSelectionTransition* selection = nullptr;
+	float progress = 0.0f; // already eased
+	bool show = true;
+	int style = 0;
+};
+
 class gEGLDC : public gMainDC {
 private:
 	INativeWindowProvider* m_window_provider;
@@ -87,20 +113,7 @@ private:
 	};
 
 	PendingWindowAnimation m_pending_window_animation;
-	struct SelectionTransition {
-		bool active;
-		eRect from;
-		eRect to;
-		gRGB background_color;
-		std::vector<gRGB> gradient_colors;
-		uint8_t gradient_orientation;
-		bool gradient_alpha_blend;
-		int radius;
-		uint8_t radius_edges;
-		ePtr<gPixmap> selection_pixmap;
-		SelectionTransition() : active(false), from(eRect()), to(eRect()), background_color(gRGB()),
-			gradient_orientation(0), gradient_alpha_blend(false), radius(0), radius_edges(0) {}
-	};
+	using SelectionTransition = gSelectionTransition;
 
 	SelectionTransition m_pending_selection_transition;
 	struct EventAnimation {
@@ -340,6 +353,9 @@ private:
 	void queueSelectionTransition(const gOpcode* op);
 	bool runPendingSelectionTransition();
 	void drawSelectionBar(const eRect& area, const SelectionTransition& animation);
+	void composeCompactWindowFrame(const gAnimationFrame& frame);
+	void composeSelectionFrame(const gAnimationFrame& frame);
+	void composeWindowFrame(const gAnimationFrame& frame);
 	void copiedTextureSize(GLuint texture, int& width, int& height) const;
 	void drawCopiedFrameTexture(GLuint texture, const eRect& dest, const eRect& source, float alpha, bool blend);
 	eRect animatedWindowDestRect(const eRect& source, float visible_progress, bool show, int animation, float* alpha = 0) const;
