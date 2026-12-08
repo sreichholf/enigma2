@@ -340,7 +340,7 @@ the output rate. Frames are at least 16 ms apart
 (`waitForNextAnimationFrame()`), which matters where presenting does not wait
 for the display.
 
-- Windows: duration `speed * 6` ms (`* 12` on DreamNextGen), clamped to
+- Windows: duration `speed * 6` ms, clamped to
   80-420 ms; toast-like windows use the toast speed, clamped to 60-240 ms.
   Ease-out.
 - Listbox: duration `speed * 7` ms, clamped to 90-210 ms. Ease-in-out.
@@ -411,7 +411,7 @@ animations are on and used as the old frame.
 | --- | --- | --- |
 | `config.misc.animation.default` | 15 on e2egl, else 0; 100 = classic group | `setAnimation_current()` |
 | `config.misc.animation.classic` | 1 (types 1-14) | |
-| `config.misc.animation.speed` | 15, range 15-30 (5-30 on dreamone/dreamtwo) | `setAnimation_speed()` |
+| `config.misc.animation.speed` | 15, range 15-30 | `setAnimation_speed()` |
 | `config.misc.animation.toast_speed` | 10, range 5-30 | `setAnimation_toast_speed()` |
 | `config.misc.animation.listbox` | off | `setAnimation_current_listbox()` |
 | `config.misc.animation.profiles` | on | `setAnimation_profiles()` |

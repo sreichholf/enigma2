@@ -508,11 +508,7 @@ static int effectiveWindowAnimationForRect(const eRect& source, int screen_width
 static int windowAnimationDurationMs(const eRect& source, int screen_width, int screen_height) {
 	const bool toast_like = isToastLikeWindow(source, screen_width, screen_height);
 	const int speed = toast_like ? s_egl_animation_toast_speed : s_egl_animation_speed;
-#ifdef DREAMNEXTGEN
-	const int duration_factor = 12;
-#else
 	const int duration_factor = 6;
-#endif
 	return toast_like ? clampInt(speed * duration_factor, 60, 240) : clampInt(speed * duration_factor, 80, 420);
 }
 
