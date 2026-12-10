@@ -10,6 +10,9 @@ Licensed under GPLv2.
 */
 
 #include <lib/gui/elistbox.h>
+#include <lib/gdi/gmaindc.h>
+
+#include <atomic>
 #include <lib/gui/elistboxcontent.h>
 #include <lib/gui/eslider.h>
 #include <lib/gui/ewindowstyleskinned.h>
@@ -46,6 +49,35 @@ static int listboxMaxItemsForSpace(int space, int item, int spacing, bool reserv
 	return count;
 }
 
+
+static std::atomic<unsigned long long> s_selection_token{0};
+
+unsigned long long eListbox::newSelectionToken()
+{
+	return ++s_selection_token;
+}
+
+eRect eListbox::itemSelectionRect(int index)
+{
+	return eRect(getItemPostion(index), eSize(m_style.m_selection_width, m_style.m_selection_height));
+}
+
+eRect eListbox::selectionRect()
+{
+	if (!m_content || m_selected < 0 || m_selected >= m_content->size())
+		return eRect();
+	return itemSelectionRect(m_selected);
+}
+
+void eListbox::noteSelectionRectChange(const eRect& before)
+{
+	if (before != selectionRect())
+	{
+		// A spec queued earlier in this cycle targets the old rect; sending it
+		// after the cancel would start a bar towards a row that has moved.
+		m_selection_animation = SelectionAnimation::Cancel;
+	}
+}
 
 eListbox::eListbox(eWidget *parent) : eWidget(parent), m_textPixmap(nullptr)
 {
@@ -96,6 +128,21 @@ eListbox::~eListbox()
 		delete m_scrollbar;
 
 	allowNativeKeys(false);
+	cancelSelectionAnimation();
+}
+
+void eListbox::cancelSelectionAnimation()
+{
+	m_selection_animation = SelectionAnimation::None;
+	if (!m_selection_animation_sent)
+		return;
+	m_selection_animation_sent = false;
+	// The list no longer paints, so the cancel cannot wait for evtPaint.
+	ePtr<gMainDC> dc;
+	if (gMainDC::getInstance(dc) || !dc || !gRC::getInstance() || !dc->supportsListboxAnimations())
+		return;
+	gPainter painter(dc);
+	painter.sendListboxAnimationCancel(m_selection_animation_token);
 }
 
 void eListbox::setScrollbarMode(uint8_t mode)
@@ -180,6 +227,7 @@ void eListbox::setLockFirstRow(bool lock)
 
 void eListbox::setContent(iListboxContent *content)
 {
+	const eRect before = selectionRect();
 	// Pending callbacks may keep the old content alive after its widget is gone.
 	if (m_content)
 		m_content->m_listbox = nullptr;
@@ -190,6 +238,7 @@ void eListbox::setContent(iListboxContent *content)
 		recalcSize();
 	}
 	entryReset();
+	noteSelectionRectChange(before);
 }
 
 void eListbox::allowNativeKeys(bool allow)
@@ -269,6 +318,7 @@ void eListbox::moveSelectionTo(int index)
 
 void eListbox::setTopIndex(int index)
 {
+	const eRect before = selectionRect();
 	if (m_content)
 	{
 		if (m_content->size() > index)
@@ -278,10 +328,12 @@ void eListbox::setTopIndex(int index)
 			moveSelection(justCheck);
 		}
 	}
+	noteSelectionRectChange(before);
 }
 
 void eListbox::setStartIndex(int offset)
 {
+	const eRect before = selectionRect();
 	if (!m_content)
 		return;
 	int maxItems = (m_orientation == orHorizontal) ? m_max_columns : effectiveMaxRows();
@@ -311,6 +363,7 @@ void eListbox::setStartIndex(int offset)
 	}
 	updateScrollBar();
 	invalidate();
+	noteSelectionRectChange(before);
 }
 
 int eListbox::getCurrentIndex() const
@@ -606,25 +659,34 @@ int eListbox::event(int event, void *data, void *data2)
 			return 0;
 
 		gPainter &painter = *(gPainter *)data2;
-		if (m_selection_animation_pending)
+		const gDC *dc = painter.getDC();
+		if (m_selection_animation == SelectionAnimation::Cancel)
 		{
-			ePoint absolutePosition = getAbsolutePosition();
-			eRect from = m_selection_animation_from;
-			eRect to = m_selection_animation_to;
-			from.moveBy(absolutePosition);
-			to.moveBy(absolutePosition);
+			if (dc && dc->supportsListboxAnimations())
+				painter.sendListboxAnimationCancel(m_selection_animation_token);
+			m_selection_animation = SelectionAnimation::None;
+			m_selection_animation_sent = false;
+		}
+		if (m_selection_animation == SelectionAnimation::Move)
+		{
+			const ePoint absolutePosition = getAbsolutePosition();
+			gSelectionMove move = m_selection_move;
+			move.from.moveBy(absolutePosition);
+			move.to.moveBy(absolutePosition);
+			move.bounds = eRect(absolutePosition, size());
+			move.source = m_selection_animation_token;
 			gRGB selectionColor = style->getColor(eWindowStyleSkinned::colListboxBackgroundSelected);
 			if (m_style.is_set.background_color_selected)
 				selectionColor = m_style.m_background_color_selected;
-			painter.sendListboxAnimation(from, to, selectionColor,
+			painter.sendListboxAnimation(move, selectionColor,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_colors[1] : std::vector<gRGB>(),
 				m_style.m_gradient_set[1] ? m_style.m_gradient_direction[1] : 0,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_alphablend[1] : false,
 				m_style.cornerRadius(1), m_style.cornerRadiusEdges(1), m_style.m_selection);
-			m_selection_animation_pending = false;
+			m_selection_animation = SelectionAnimation::None;
+			m_selection_animation_sent = dc && dc->supportsListboxAnimations();
 		}
 
-		const gDC *dc = painter.getDC();
 		const bool useScrollPixmap = !(dc && dc->isHardwareAccelerated());
 
 		if (m_paint_pixmap && m_textPixmap && !useScrollPixmap) {
@@ -854,10 +916,15 @@ int eListbox::event(int event, void *data, void *data2)
 		recalcSize();
 		return eWidget::event(event, data, data2);
 
+	case evtParentVisibilityChanged:
+		if (!isVisible())
+			cancelSelectionAnimation();
+		return eWidget::event(event, data, data2);
+
 	case evtAction:
 		if (isVisible() && !isLowered())
 		{
-			moveSelection((long)data2);
+			moveSelection((long)data2, true);
 			return 1;
 		}
 		return 0;
@@ -868,6 +935,7 @@ int eListbox::event(int event, void *data, void *data2)
 
 void eListbox::recalcSize()
 {
+	const eRect before = selectionRect();
 	m_content_changed = true;
 	m_prev_scrollbar_page = -1;
 
@@ -964,6 +1032,7 @@ void eListbox::recalcSize()
 
 
 	moveSelection(justCheck);
+	noteSelectionRectChange(before);
 }
 
 void eListbox::recalcSizeAlignment(bool scrollbarVisible)
@@ -1212,6 +1281,10 @@ void eListbox::entryReset(bool selectionHome)
 	m_last_selectable_item = -1;
 	m_content_changed = true;
 	m_prev_scrollbar_page = -1;
+	// New content: the gesture's saved frames show rows that may be gone. Send
+	// the cancel now; the next paint may not send it (no content) and a key
+	// before that paint would replace a queued one.
+	cancelSelectionAnimation();
 	int oldSel;
 
 	if (selectionHome)
@@ -1495,8 +1568,12 @@ void eListbox::hapticFeedback()
 }
 #endif
 
-void eListbox::moveSelection(int dir)
+void eListbox::moveSelection(int dir, bool key)
 {
+	const unsigned long long press_us = key ? gAnimationNowUs() : 0;
+	const unsigned long long previous_press_us = m_last_press_us;
+	if (key)
+		m_last_press_us = press_us;
 	/* refuse to do anything without a valid list. */
 	if (!m_content)
 		return;
@@ -1512,7 +1589,7 @@ void eListbox::moveSelection(int dir)
 
 	if (dir == refresh)
 	{
-		m_selection_animation_pending = false;
+		dropSelectionMove();
 		invalidate();
 		return;
 	}
@@ -1531,9 +1608,9 @@ void eListbox::moveSelection(int dir)
 	int oldTop = m_top;
 	int oldLeft = m_left;
 	int oldSel = m_selected;
-	const eRect oldSelectionRect = m_selection_animation_pending
-		? m_selection_animation_from
-		: eRect(getItemPostion(oldSel), eSize(m_style.m_selection_width, m_style.m_selection_height));
+	const eRect oldSelectionRect = m_selection_animation == SelectionAnimation::Move
+		? m_selection_move.from
+		: itemSelectionRect(oldSel);
 	int prevSel = oldSel;
 	int newSel;
 	int pageOffset = (m_page_size > 0 && m_scrollbar_scroll == byLine) ? m_page_size : maxItems;
@@ -1545,7 +1622,7 @@ void eListbox::moveSelection(int dir)
 		dir -= 100;
 	const bool animateSelection = !indexChanged && (dir == moveUp || dir == moveDown || dir == moveLeft || dir == moveRight);
 	if (!animateSelection)
-		m_selection_animation_pending = false;
+		dropSelectionMove();
 
 	switch (dir)
 	{
@@ -1886,20 +1963,43 @@ void eListbox::moveSelection(int dir)
 
 	if (oldSel != m_selected)
 	{
-		const eRect newSelectionRect(getItemPostion(m_selected), eSize(m_style.m_selection_width, m_style.m_selection_height));
+		const eRect newSelectionRect = itemSelectionRect(m_selected);
 		const eRect listRect(ePoint(0, 0), size());
 		const bool oldVisible = oldSelectionRect == (oldSelectionRect & listRect);
 		const bool newVisible = newSelectionRect == (newSelectionRect & listRect);
 		const bool viewportStable = oldTop == m_top && oldLeft == m_left;
+		// A real wrap changes the index against the key direction; skipping
+		// non-selectable entries keeps it in the key direction.
+		const bool gridLineWrapped = isGrid && m_max_columns > 0 && oldSel != m_selected &&
+			(m_selected / m_max_columns != oldSel / m_max_columns) &&
+			(dir == moveRight || dir == moveLeft);
+		const bool indexWrapped = ((dir == moveDown || dir == moveRight) && m_selected < oldSel) ||
+			((dir == moveUp || dir == moveLeft) && m_selected > oldSel) || gridLineWrapped;
 		if (animateSelection && viewportStable && !oldSelectionRect.empty() && !newSelectionRect.empty() && oldVisible && newVisible &&
 			(oldSelectionRect.x() != newSelectionRect.x() || oldSelectionRect.y() != newSelectionRect.y()))
 		{
-			m_selection_animation_from = oldSelectionRect;
-			m_selection_animation_to = newSelectionRect;
-			m_selection_animation_pending = true;
+			if (m_selection_animation != SelectionAnimation::Move)
+			{
+				m_selection_move = gSelectionMove();
+				m_selection_move.from = oldSelectionRect;
+				m_selection_move.previous_press_us = previous_press_us;
+			}
+			if (press_us)
+			{
+				m_selection_move.press_us = press_us;
+				++m_selection_move.key_presses;
+			}
+			m_selection_move.to = newSelectionRect;
+			m_selection_move.wrapped |= indexWrapped;
+			m_selection_animation = SelectionAnimation::Move;
 		}
 		else
-			m_selection_animation_pending = false;
+		{
+			dropSelectionMove();
+			// The bar's target moved; a running gesture no longer matches it.
+			if (oldSelectionRect != newSelectionRect)
+				m_selection_animation = SelectionAnimation::Cancel;
+		}
 	}
 
 	if (oldSel != m_selected) /* emit */
@@ -1922,8 +2022,8 @@ void eListbox::moveSelection(int dir)
 		else if (m_selected != oldSel)
 		{
 			/* redraw the old and newly selected */
-			gRegion inv = eRect(getItemPostion(m_selected), eSize((m_style.m_selection_width), (m_style.m_selection_height)));
-			inv |= eRect(getItemPostion(oldSel), eSize((m_style.m_selection_width), (m_style.m_selection_height)));
+			gRegion inv = itemSelectionRect(m_selected);
+			inv |= itemSelectionRect(oldSel);
 			invalidate(inv);
 		}
 	}
@@ -1935,8 +2035,8 @@ void eListbox::moveSelection(int dir)
 		}
 		else if (m_selected != oldSel)
 		{
-			gRegion inv = eRect(getItemPostion(m_selected), eSize((m_style.m_selection_width), (m_style.m_selection_height)));
-			inv |= eRect(getItemPostion(oldSel), eSize((m_style.m_selection_width), (m_style.m_selection_height)));
+			gRegion inv = itemSelectionRect(m_selected);
+			inv |= itemSelectionRect(oldSel);
 			invalidate(inv);
 		}
 	}

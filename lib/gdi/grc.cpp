@@ -245,12 +245,17 @@ void *gRC::thread()
 					if (!deadline)
 						m_animation_dc = nullptr;
 					else if (deadline <= now) {
-						// Producers must be able to submit while the GPU presents a frame.
-						pthread_mutex_unlock(&mutex);
-						m_animation_dc->renderAnimationFrame();
-						pthread_mutex_lock(&mutex);
-						animation_drain = (wp - rp + MAXSIZE) % MAXSIZE;
-						continue;
+						if (!m_animation_dc->canStepAnimationBetweenOpcodes()) {
+							// A repaint is in flight and the render thread pauses the animation.
+							animation_delay_ms = 16;
+						} else {
+							// Producers must be able to submit while the GPU presents a frame.
+							pthread_mutex_unlock(&mutex);
+							m_animation_dc->renderAnimationFrame();
+							pthread_mutex_lock(&mutex);
+							animation_drain = (wp - rp + MAXSIZE) % MAXSIZE;
+							continue;
+						}
 					} else
 						animation_delay_ms = (deadline - now + 999) / 1000;
 				}
@@ -914,14 +919,13 @@ void gPainter::sendWindowAnimation(bool show, ePoint point, eSize size, int anim
 	startAnimation(spec);
 }
 
-void gPainter::sendListboxAnimation(const eRect &from, const eRect &to, const gRGB &backgroundColor,
+void gPainter::sendListboxAnimation(const gSelectionMove &move, const gRGB &backgroundColor,
 	const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
 	int radius, uint8_t radiusEdges, gPixmap *selectionPixmap)
 {
 	gAnimationSpec spec;
 	spec.kind = gAnimationKind::Selection;
-	spec.selection.from = from;
-	spec.selection.to = to;
+	static_cast<gSelectionMove&>(spec.selection) = move;
 	spec.selection.backgroundColor = backgroundColor;
 	spec.selection.gradientColors = gradientColors;
 	spec.selection.gradientOrientation = gradientOrientation;
@@ -929,6 +933,15 @@ void gPainter::sendListboxAnimation(const eRect &from, const eRect &to, const gR
 	spec.selection.radius = radius;
 	spec.selection.radiusEdges = radiusEdges;
 	spec.selection.selectionPixmap = selectionPixmap;
+	startAnimation(spec);
+}
+
+void gPainter::sendListboxAnimationCancel(unsigned long long source)
+{
+	gAnimationSpec spec;
+	spec.kind = gAnimationKind::Selection;
+	spec.selection.cancel = true;
+	spec.selection.source = source;
 	startAnimation(spec);
 }
 
