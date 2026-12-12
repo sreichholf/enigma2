@@ -1,4 +1,5 @@
 #include <lib/gdi/egl/gegldc.h>
+#include <lib/gui/elistbox.h>
 #include <cassert>
 #include <cstdlib>
 
@@ -11,7 +12,48 @@ void gEGLDC::drawBar(const eRect&, const gBarStyle&) { std::abort(); }
 
 int main()
 {
+	eListboxSelectionPaint paint;
+	assert(paint.mayAnimate());
+	paint.move = true;
+	paint.invalidateGeometry();
+	assert(!paint.move);
+	// The renderer's before-frame still shows the old geometry; a later key
+	// press in the same paint cycle snaps instead of gliding.
+	assert(!paint.mayAnimate());
+	const auto cancel = paint.take();
+	assert(cancel.cancel && !cancel.move);
+	assert(!paint.cancel && !paint.move && paint.mayAnimate());
+	paint.move = true;
+	const auto move = paint.take();
+	assert(!move.cancel && move.move);
+	// A cancel sent directly (new content, hide) also blocks moves until the
+	// next paint, without sending a second cancel.
+	paint.move = true;
+	paint.cancelled();
+	assert(!paint.mayAnimate() && !paint.move);
+	const auto sent = paint.take();
+	assert(!sent.cancel && !sent.move && paint.mayAnimate());
+	// Scrolling by one row at the list end keeps the selection rect but not
+	// the rows around it.
+	const eListboxSelectionGeometry scrolled{eRect(0, 420, 800, 60), 0, 0, eSize(800, 480)};
+	assert(scrolled != (eListboxSelectionGeometry{eRect(0, 420, 800, 60), 1, 0, eSize(800, 480)}));
+	assert(scrolled != (eListboxSelectionGeometry{eRect(0, 420, 800, 60), 0, 0, eSize(800, 540)}));
+	assert(scrolled == (eListboxSelectionGeometry{eRect(0, 420, 800, 60), 0, 0, eSize(800, 480)}));
+
 	gSelectionGesture gesture;
+	gesture.markRepaint(); // a spec arrived before the first drawing command
+	assert(gesture.needsBeforeCapture());
+	gesture.clearBefore(); // failed copy
+	assert(!gesture.needsBeforeCapture()); // never snapshot partially painted rows
+	gesture.endCycle();
+	assert(gesture.needsBeforeCapture());
+	gesture.setBefore(12);
+	gesture.endCycle();
+	assert(!gesture.needsBeforeCapture());
+	assert(gesture.takeBefore() == 12);
+	gesture.reset();
+	assert(!gesture.beforeReady() && gesture.needsBeforeCapture());
+	gesture.reset();
 	const eRect list(0, 0, 800, 1200);
 	auto row = [](int y) { return eRect(0, y, 800, 60); };
 	gesture.beginDamage(list, row(0) | row(60));
@@ -31,7 +73,7 @@ int main()
 				assert(gesture.damage() == (row(y) | target));
 				assert(gesture.damage().height() <= 120);
 			}
-			assert(gesture.takeErase() && !gesture.takeErase());
+			assert(gesture.takeErase(11).texture == 11 && !gesture.takeErase(11).texture);
 			gesture.endCycle();
 		}
 	}
@@ -41,8 +83,15 @@ int main()
 	const auto original = gesture.damage();
 	gesture.retireDamage(row(-5), row(0));
 	assert(gesture.damage() == original);
+	// An abort may have to restore after releasing the gesture. A second
+	// abort after the paint already erased the bar must leave new rows alone.
+	const auto damage = gesture.damage();
+	assert(!gesture.takeErase(0).texture);
+	const auto restore = gesture.takeErase(17);
+	assert(!gesture.takeErase(17).texture);
 	gesture.reset();
-	assert(gesture.damage().empty());
+	assert(gesture.damage().empty() && !gesture.takeErase(17).texture);
+	assert(restore.texture == 17 && restore.damage == damage);
 	// A spare is two paints old. Verify alternating updates against full
 	// copies, including unrelated changes between selection specs.
 	gesture.beginDamage(list, row(0) | row(60), true);

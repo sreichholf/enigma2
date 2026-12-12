@@ -151,6 +151,45 @@ struct eListboxStyle
 	std::vector<gRGB> m_scrollbarforegroundgradient_colors;
 	std::vector<gRGB> m_scrollbarbackgroundgradient_colors;
 };
+
+// A viewport or content change invalidates earlier moves. The renderer
+// composes a move from the frame presented before this paint cycle, which
+// still shows the old rows, so no move may follow until the next paint: the
+// bar snaps for that cycle instead of gliding over rows that have changed.
+struct eListboxSelectionPaint
+{
+	// Send a cancel for this list's gesture with the next paint.
+	bool cancel = false;
+	// Send the queued move with the next paint.
+	bool move = false;
+	// The rows on screen changed since the last paint.
+	bool stale = false;
+
+	void invalidateGeometry() { cancel = true; move = false; stale = true; }
+	// The cancel went out directly (content reset, hide, delete).
+	void cancelled() { cancel = false; move = false; stale = true; }
+	bool mayAnimate() const { return !stale; }
+	eListboxSelectionPaint take()
+	{
+		const auto pending = *this;
+		*this = {};
+		return pending;
+	}
+};
+
+// What a paint must match for a queued move to stay valid: the selection
+// and the rows around it.
+struct eListboxSelectionGeometry
+{
+	eRect rect;
+	int top = 0, left = 0;
+	eSize size;
+	bool operator==(const eListboxSelectionGeometry& other) const
+	{
+		return rect == other.rect && top == other.top && left == other.left && size == other.size;
+	}
+	bool operator!=(const eListboxSelectionGeometry& other) const { return !(*this == other); }
+};
 #endif
 
 class eListbox : public eWidget
@@ -158,7 +197,6 @@ class eListbox : public eWidget
 	void updateScrollBar();
 	eRect itemSelectionRect(int index);
 	eRect selectionRect();
-	void noteSelectionRectChange(const eRect& before);
 
 public:
 	eListbox(eWidget *parent);
@@ -585,22 +623,17 @@ private:
 	bool m_content_changed = false;
 	static unsigned long long newSelectionToken();
 	unsigned long long m_selection_animation_token = newSelectionToken();
-	// What the next paint sends to the renderer: nothing, the queued move or a
-	// cancel of this list's gesture.
-	enum class SelectionAnimation : uint8_t { None, Move, Cancel };
-	SelectionAnimation m_selection_animation = SelectionAnimation::None;
-	// The queued move in list coordinates, valid while m_selection_animation is Move.
+	eListboxSelectionPaint m_selection_paint;
+	eListboxSelectionGeometry selectionGeometry() { return {selectionRect(), m_top, m_left, size()}; }
+	void noteSelectionGeometryChange(const eListboxSelectionGeometry& before);
+	// The queued move in list coordinates, valid while m_selection_paint.move is set.
 	gSelectionMove m_selection_move;
 	// A move went to the renderer since the last cancel.
 	bool m_selection_animation_sent = false;
 	// Hidden, deleted or reset: drop the queued move and end this list's gesture now.
 	void cancelSelectionAnimation();
 	// A queued move is dropped; a queued cancel still goes out.
-	void dropSelectionMove()
-	{
-		if (m_selection_animation == SelectionAnimation::Move)
-			m_selection_animation = SelectionAnimation::None;
-	}
+	void dropSelectionMove() { m_selection_paint.move = false; }
 	unsigned long long m_last_press_us = 0;
 	bool m_enabled_wrap_around = false;
 	bool m_itemwidth_set = false;

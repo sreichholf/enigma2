@@ -32,6 +32,14 @@ public:
 	// The paint cycle is complete.
 	void endCycle();
 
+	// Only the first draw can still see the complete pre-paint scene. A
+	// selection spec may have paused the gesture before that draw.
+	bool needsBeforeCapture() {
+		const bool capture = !m_scene_paint_started && !beforeReady();
+		m_scene_paint_started = true;
+		return capture;
+	}
+
 	// Scene path: the before-frame captured at the previous spec-bearing flush.
 	void setBefore(unsigned int texture) { m_before_texture = texture; m_before_ready = true; }
 	void clearBefore() { m_before_texture = 0; m_before_ready = false; }
@@ -82,8 +90,13 @@ public:
 			m_spareDirty = (m_dirty | move) & m_bounds;
 	}
 	const eRect& dirty() const { return m_dirty; }
-	// The bar is in the surface: true once per cycle, when it must be erased.
-	bool takeErase();
+	// The after-frame and its damage can outlive an aborted gesture until
+	// the preserved surface is current again. Restore at most once per cycle.
+	struct BarRestore {
+		unsigned int texture = 0;
+		eRect damage;
+	};
+	BarRestore takeErase(unsigned int after);
 
 	// A gesture ends: everything but the pending spec.
 	void reset();
@@ -95,6 +108,7 @@ private:
 	gAnimationToken m_pending_completion;
 
 	bool m_repaint_pending = false;
+	bool m_scene_paint_started = false;
 	bool m_before_ready = false;
 	unsigned int m_before_texture = 0;
 

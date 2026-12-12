@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EGL/egl.h>
+#include <algorithm>
 #ifdef HAVE_GLES3
 #include <GLES3/gl3.h>
 #else
@@ -65,6 +66,16 @@ private:
 	int m_osd_top;
 	int m_osd_width;
 	int m_osd_height;
+	// A requested OSD mapping waits until the presented frame can be carried
+	// over to it: with a current context, the bar of a damage gesture taken
+	// out under the old viewport and a complete frame saved. Retried at
+	// m_osd_retry_us; after a bounded number of attempts it is applied
+	// without carrying the frame over.
+	eRect m_osd_pending;
+	int m_osd_pending_attempts = 0;
+	std::atomic<unsigned long long> m_osd_retry_us{0};
+	bool applyPendingOSDPosition();
+	void setOSDMapping(const eRect& rect);
 	int m_egl_major;
 	int m_egl_minor;
 	int m_gles_version; // 2 or 3
@@ -111,6 +122,13 @@ private:
 
 	unsigned int eventFramePeriodUs() const;
 	void presentEventUpdate();
+	// One frame of the running event animation; gRC's renderAnimationFrame()
+	// also services a pending OSD mapping first.
+	void renderEventFrame();
+	bool eventAnimationCanStep() const {
+		return m_animation_deadline && !m_selection.repaintPending() &&
+			((m_event_animation.scene && sceneFramebufferActive()) || selectionDamageGesture());
+	}
 	struct EventAnimation {
 		gEventFrameClock clock;
 		bool retireDamage = false;
@@ -141,6 +159,9 @@ private:
 	GLuint* frameTextureSlot(GLuint texture);
 	bool copyFrameRectToTexture(GLuint& texture, const eRect& rect);
 	void eraseSelectionBar();
+	void restoreSelectionDamage(const gSelectionGesture::BarRestore& restore);
+	gSelectionGesture::BarRestore m_deferred_restore;
+	bool m_discard_compact = false;
 	bool updateSelectionDamageTarget(gSelectionSpec& next, gAnimationToken completion);
 	bool startEventAnimation(GLuint oldFrame, GLuint newFrame, bool scene, const eRect& source, bool show, int durationMs, std::shared_ptr<gAnimationEffect> effect, int style = 0, bool compact = false, gAnimationToken completion = {});
 	void captureSelectionBefore(const char* reason, bool flush);
@@ -159,7 +180,10 @@ private:
 	GLuint m_scene_spare_frame_texture;
 	GLuint m_scene_spare_framebuffer;
 	GLuint m_scene_animation_old_texture;
+	// Only complete snapshots may be used for full-screen restoration.
 	bool m_last_frame_valid;
+	eRect m_last_frame_osd;
+	void markFullFrame();
 	bool m_last_frame_presented = false;
 	bool m_frame_restore_pending;
 	bool m_frame_capture_hold = false;
@@ -301,7 +325,7 @@ private:
 	};
 
 	bool tryInitEGL(int version);
-	bool makeCurrent();
+	bool makeCurrent(bool* alreadyCurrent = nullptr);
 	bool releaseCurrent();
 	void unbindContext();
 	bool onRenderThread() const;
@@ -443,11 +467,15 @@ public:
 	virtual void refresh() override;
 	virtual void exec(const gOpcode* opcode);
 	int islocked() const override;
-	unsigned long long animationFrameDeadlineUs() const override { return m_animation_deadline.load(); }
+	// gRC also wakes the render thread for a pending OSD mapping.
+	unsigned long long animationFrameDeadlineUs() const override {
+		const unsigned long long animation = m_animation_deadline.load();
+		const unsigned long long osd = m_osd_retry_us.load();
+		return animation && osd ? std::min(animation, osd) : animation ? animation : osd;
+	}
 	void renderAnimationFrame() override;
 	bool canStepAnimationBetweenOpcodes() const override {
-		return m_animation_deadline && !m_selection.repaintPending() &&
-			((m_event_animation.scene && sceneFramebufferActive()) || selectionDamageGesture());
+		return eventAnimationCanStep() || m_osd_retry_us.load();
 	}
 	std::string getGraphicsBackend() const override { return "e2egl"; }
 	std::string getGraphicsWindowProvider() const override;

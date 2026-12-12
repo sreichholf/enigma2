@@ -133,6 +133,18 @@ Check graphics suspension, resolution changes, recovery, cold and warm caches.
 Repeat with scene FBO and the supported preserved-surface path. Check final
 output, intermediate motion, landing rows, trails and completion delivery.
 
+### Regression checks after the animation review
+
+| Path | Exercise | Expected result |
+| --- | --- | --- |
+| Listbox | Scroll or resize, then move again before the next paint | Cancel the old gesture first. The bar follows the new row coordinates. |
+| Scene FBO | Flush without drawing during a repeat, with pacing both on and off | The bar stays visible until the target is reached. |
+| Scene FBO | Invalidate the snapshot during a resize or fail a retarget copy | Present the completed repaint. The next selection and window transition start from current content. |
+| Windows | Interrupt a compact transition with another at the same position, then with a full scene transition | Each effect uses its own frames and completes once. |
+| Preserved swap | Adjust OSD margins before and after the first retarget and again after cancellation | The screen outside the list stays intact and the previous selection never reappears. |
+| Preserved swap | Suspend during motion or fail one context acquisition, then repaint outside the list | No bar remains. An already repainted row stays intact. A replacement surface receives no old damage. |
+| TestLab | Fail the first swap for a target, including an immediate landing | Record one latency sample on the first successful presentation of that target. |
+
 ### Measurements and targets
 
 For a formal comparison run at least five repetitions per configuration and
@@ -220,8 +232,17 @@ and remaining uncertainty here. Hardware results are currently unverified.
   EGL and ran the host suite. Target allocation profiles remain pending.
 
 - Selection latency (moderate, TestLab only) — the latest press carries the
-  listbox invalidation timestamp through the queue to the first composed
-  target. Stage deltas separate callbacks, painter work, queue wait, renderer
-  preparation and composition through swap. Tested timing field propagation
-  and missed-slot arithmetic. These timestamps start at listbox navigation
-  and exclude input driver delays and physical scanout.
+  listbox invalidation timestamp through the queue to the first successful
+  presentation of that target. Stage deltas separate callbacks, painter work,
+  queue wait, renderer preparation and composition through swap. Tested timing
+  field propagation and missed-slot arithmetic. These timestamps start at
+  listbox navigation and exclude input driver delays and physical scanout.
+
+- Animation review (high, listbox and event GLES) — host tests cover pending
+  cancellation followed by a move, failed snapshot bookkeeping, one-time
+  damage restoration after gesture reset and delayed press sampling. The
+  six syntax configurations and Mesa GLES2 and GLES3 shader checks passed.
+  Code review confirmed that window starts already preempt before capture.
+  The renderer now makes that order explicit and releases abandoned snapshots.
+  The checks above still need receiver or fault injection coverage. The host
+  tests do not drive a complete EGL window or either hardware 2D renderer.
