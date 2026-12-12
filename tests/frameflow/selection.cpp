@@ -12,6 +12,69 @@ void gEGLDC::drawBar(const eRect&, const gBarStyle&) { std::abort(); }
 int main()
 {
 	gSelectionGesture gesture;
+	const eRect list(0, 0, 800, 1200);
+	auto row = [](int y) { return eRect(0, y, 800, 60); };
+	gesture.beginDamage(list, row(0) | row(60));
+	// Before a swap the previous bar must still be restored. Only after a
+	// successful swap can we retire the part already matching the after-frame.
+	for (int direction : {1, -1}) {
+		int y = direction == 1 ? 0 : 1140;
+		for (int i = 0; i < 19; ++i) {
+			const auto target = row(y + direction * 60);
+			gesture.addDamage(row(y) | target);
+			for (int step = 0; step < 4; ++step) {
+				const auto previous = row(y);
+				y += direction * 15;
+				assert(gesture.damage().contains(previous));
+				assert(gesture.damage().contains(row(y)));
+				gesture.retireDamage(row(y), target);
+				assert(gesture.damage() == (row(y) | target));
+				assert(gesture.damage().height() <= 120);
+			}
+			assert(gesture.takeErase() && !gesture.takeErase());
+			gesture.endCycle();
+		}
+	}
+	gesture.addDamage(row(0) | row(1140));
+	gesture.retireDamage(row(500), row(1140));
+	assert(gesture.damage().contains(row(500)));
+	const auto original = gesture.damage();
+	gesture.retireDamage(row(-5), row(0));
+	assert(gesture.damage() == original);
+	gesture.reset();
+	assert(gesture.damage().empty());
+	// A spare is two paints old. Verify alternating updates against full
+	// copies, including unrelated changes between selection specs.
+	gesture.beginDamage(list, row(0) | row(60), true);
+	int live[20] = {}, slots[2][20] = {};
+	int spare = 0;
+	for (int step = 1; step <= 19; ++step) {
+		if (step == 6) {
+			live[17] = slots[1 - spare][17] = 100;
+			gesture.noteDirty(row(17 * 60));
+			gesture.endCycle();
+		}
+		const auto move = row((step - 1) * 60) | row(step * 60);
+		live[step - 1] = -step;
+		live[step] = step;
+		gesture.noteDirty(move);
+		const auto copy = gesture.captureArea(move);
+		if (step == 1)
+			assert(copy == list);
+		else if (step != 6)
+			assert(copy.height() == 180);
+		for (int i = 0; i < 20; ++i) {
+			if (copy.contains(row(i * 60)))
+				slots[spare][i] = live[i];
+			assert(slots[spare][i] == live[i]);
+		}
+		gesture.rotated(move);
+		spare = 1 - spare;
+		gesture.endCycle();
+	}
+	gesture.invalidateRetained();
+	assert(gesture.captureArea(row(600)) == list);
+	gesture.reset();
 	auto old = std::make_shared<gAnimationCompletion>();
 	auto current = std::make_shared<gAnimationCompletion>();
 	gSelectionSpec spec;

@@ -43,12 +43,44 @@ public:
 	static eRect boundsFor(const eRect& listbox, const eRect& move, const eRect& screen) {
 		return listbox.empty() ? screen : (listbox | move) & screen;
 	}
-	void beginDamage(const eRect& bounds, const eRect& damage) { m_bounds = bounds; m_damage = damage; }
+	void beginDamage(const eRect& bounds, const eRect& damage, bool retain = false) {
+		m_bounds = bounds;
+		m_damage = damage;
+		m_retain = retain;
+		// Only the after-frame is known to contain the entire list so far.
+		m_spareDirty = bounds;
+	}
 	bool covers(const eRect& bounds) const { return m_bounds.contains(bounds); }
 	const eRect& bounds() const { return m_bounds; }
 	const eRect& damage() const { return m_damage; }
 	void addDamage(const eRect& rect) { m_damage |= rect; }
-	void noteDirty(const eRect& painted) { m_dirty |= painted & m_bounds; }
+	// After composition, the after-frame is already visible everywhere
+	// except the moving bar and the target restored from the before-frame.
+	void retireDamage(const eRect& moving, const eRect& target) {
+		const eRect remaining = moving | target;
+		if (!moving.empty() && !target.empty() && m_damage.contains(remaining))
+			m_damage = remaining;
+	}
+	void noteDirty(const eRect& painted) {
+		const eRect clipped = painted & m_bounds;
+		m_dirty |= clipped;
+		// Spec-less paints refresh only the live after-frame. The alternate
+		// texture must also catch up with those writes at the next rotation.
+		if (m_retain)
+			m_spareDirty |= clipped;
+	}
+	void invalidateRetained() { m_retain = false; }
+	eRect captureArea(const eRect& move) const {
+		if (!m_retain || !covers(move))
+			return m_bounds;
+		return m_spareDirty | move;
+	}
+	void rotated(const eRect& move) {
+		// The previous after-frame is now the next spare. It already holds
+		// everything except changes made during this paint cycle.
+		if (m_retain)
+			m_spareDirty = (m_dirty | move) & m_bounds;
+	}
 	const eRect& dirty() const { return m_dirty; }
 	// The bar is in the surface: true once per cycle, when it must be erased.
 	bool takeErase();
@@ -70,6 +102,8 @@ private:
 	eRect m_damage;
 	bool m_bar_erased = false;
 	eRect m_dirty;
+	bool m_retain = false;
+	eRect m_spareDirty;
 };
 
 #endif

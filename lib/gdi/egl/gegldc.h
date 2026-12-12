@@ -110,6 +110,7 @@ private:
 	void presentEventUpdate();
 	struct EventAnimation {
 		gEventFrameClock clock;
+		bool retireDamage = false;
 		bool is_selection = false;
 		bool compact = false;
 		bool scene = false;

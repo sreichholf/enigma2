@@ -185,12 +185,27 @@ and remaining uncertainty here. Hardware results are currently unverified.
   Tested early, on-time and overdue requests with a simulated clock.
   Device checks for live windows, rapid repeats and wrap landings are pending.
 
+- Damage retirement (high, opt-in unscaled preserved swaps) — compose the
+  previous damage first. Only after a successful swap retain the bounding
+  rectangle of the bar and target, the two differences from the after-frame.
+  Tested 38 successive forward/reverse moves, a jump, failed containment
+  and once-per-cycle erasure in the host model. Surface preservation, stale
+  pixels and retarget snapshot bandwidth still need receiver measurement.
+
 - GLES shader submission (low, GLES only) — removed six redundant array
   buffer bind sites and set invariant sampler indices once per linked program.
   `GLES_CHECK=1 tests/frameflow/run.sh` exercises real offscreen draws on Mesa
   llvmpipe for the GLES2 and GLES3 shader paths, including alternating programs,
   previous/current textures and shader reinitialization. Pixel checks passed
   locally. This does not measure receiver GPU performance.
+
+- Retained row snapshots (high, opt-in unscaled preserved swaps) — the
+  existing two textures alternate. After seeding both, refresh the spare from
+  the union of stale rows and current writes. Drop reuse on unknown writes,
+  spinner updates or gesture reset. No additional GPU storage. The host model
+  matched complete copies over 19 moves including an unrelated row update.
+  With two adjacent repainted rows, the model copies three rows instead of
+  twenty after warmup. Real clip sizes and driver bandwidth are unverified.
 
 - Selection command construction (moderate, shared painter) — the listbox
   passes existing gradient storage by reference. After capability and lock

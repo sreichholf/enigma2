@@ -3955,8 +3955,11 @@ bool gEGLDC::updateSelectionDamageTarget(gSelectionSpec& next, gAnimationToken c
 	eraseSelectionBar();
 
 	GLuint* target = m_event_animation.newFrame == m_animation_frame_texture ? &m_last_frame_texture : &m_animation_frame_texture;
-	if (!copyFrameRectToTexture(*target, m_selection.bounds()) || !selectionDamageGesture())
+	const eRect move = clampToScreen(next.from | next.to);
+	const eRect capture = *target ? m_selection.captureArea(move) : m_selection.bounds();
+	if (!copyFrameRectToTexture(*target, capture) || !selectionDamageGesture())
 		return false;
+	m_selection.rotated(move);
 	if (target == &m_last_frame_texture) {
 		m_last_frame_valid = true;
 		m_last_frame_presented = false;
@@ -3967,12 +3970,12 @@ bool gEGLDC::updateSelectionDamageTarget(gSelectionSpec& next, gAnimationToken c
 	m_event_animation.source = next.to;
 	m_event_animation.oldFrame = m_event_animation.newFrame;
 	m_event_animation.newFrame = *target;
-	m_selection.addDamage(clampToScreen(next.from | next.to));
+	m_selection.addDamage(move);
 	m_selection.clearRepaint();
 	if (e2eglTraceGlEnabled())
 		eDebug("[e2egl:listbox] capture reason=retarget-damage target=%s rect=%d,%d %dx%d damage=%d,%d %dx%d",
 			target == &m_last_frame_texture ? "last" : "animation",
-			m_selection.bounds().x(), m_selection.bounds().y(), m_selection.bounds().width(), m_selection.bounds().height(),
+			capture.x(), capture.y(), capture.width(), capture.height(),
 			m_selection.damage().x(), m_selection.damage().y(), m_selection.damage().width(), m_selection.damage().height());
 	m_event_animation.selection->retarget(next, e2eglNowUs());
 	presentEventUpdate();
@@ -4036,11 +4039,18 @@ bool gEGLDC::startEventAnimation(GLuint oldFrame, GLuint newFrame, bool scene, c
 	if (m_event_animation.selection)
 		m_event_animation.selection->start(m_event_animation.started);
 	m_selection.resetDamage();
+	m_event_animation.retireDamage = false;
 	if (!scene && m_event_animation.selection) {
+		// With scaled surfaces, adjacent logical rows can share filtered
+		// edge pixels. Keep the original damage on those configurations.
+		const char* bounded = getenv("E2EGL_FRAMEFLOW_DAMAGE");
+		const char* retained = getenv("E2EGL_FRAMEFLOW_RETAIN");
+		const bool unscaled = !currentFramebufferUsesSurface();
+		m_event_animation.retireDamage = unscaled && bounded && !strcmp(bounded, "1");
 		const eRect move = m_event_animation.selection->from() | m_event_animation.selection->to();
 		m_selection.beginDamage(
 			gSelectionGesture::boundsFor(m_event_animation.selection->bounds(), move, eRect(0, 0, m_width, m_height)),
-			clampToScreen(move));
+			clampToScreen(move), unscaled && retained && !strcmp(retained, "1"));
 	}
 	// Gesture frames are presented without a capture; the last presented frame no
 	// longer matches the screen, so a following start takes a fresh one.
@@ -4207,8 +4217,11 @@ void gEGLDC::renderAnimationFrame()
 		glDisable(GL_SCISSOR_TEST);
 	glDisable(GL_BLEND);
 	m_frame_stats.draw_us += e2eglNowUs() - started;
-	if (damage_frame ? swapWindowFramebuffer() : presentAnimationFrame())
+	if (damage_frame ? swapWindowFramebuffer() : presentAnimationFrame()) {
 		logAndResetFrameStats();
+		if (damage_frame && animation.retireDamage)
+			m_selection.retireDamage(animation.selection->moving(), animation.selection->to());
+	}
 	++animation.frames;
 	const unsigned int fallback = animation.selection
 		? static_cast<unsigned int>(animation.selection->nextFrameDelayMs() * 1000.0f) : 16000;
@@ -4652,6 +4665,8 @@ void gEGLDC::exec(const gOpcode* opcode) {
 		m_render_thread_known = true;
 	}
 	if (opcode->opcode == gOpcode::invoke) {
+		// An arbitrary GL operation has no reliable paint bounds.
+		m_selection.invalidateRetained();
 		if (isInitialized() && m_egl_display != EGL_NO_DISPLAY && m_egl_surface != EGL_NO_SURFACE)
 			makeCurrent();
 		(*opcode->parm.invoke)();
@@ -4737,6 +4752,8 @@ void gEGLDC::exec(const gOpcode* opcode) {
 				eraseSelectionBar();
 				const bool spinner = opcode->opcode == gOpcode::enableSpinner ||
 					opcode->opcode == gOpcode::disableSpinner || opcode->opcode == gOpcode::incrementSpinner;
+				if (spinner || !m_current_clip.valid())
+					m_selection.invalidateRetained();
 				m_selection.noteDirty(spinner ? currentSpinnerRect() : m_current_clip.extends);
 				m_selection.markRepaint();
 			}

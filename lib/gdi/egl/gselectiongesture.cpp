@@ -64,6 +64,8 @@ void gSelectionGesture::reset() {
 }
 
 void gSelectionGesture::resetDamage() {
+	m_retain = false;
+	m_spareDirty = eRect();
 	m_bounds = eRect();
 	m_damage = eRect();
 	m_bar_erased = false;
