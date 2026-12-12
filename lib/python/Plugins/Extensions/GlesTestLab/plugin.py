@@ -24,7 +24,7 @@ except ImportError:
 
 
 class RenderMeasurements:
-	VERSION = 6
+	VERSION = 7
 
 	def __init__(self, width, height):
 		self.runs = []
@@ -481,7 +481,7 @@ class GlesTestLabScreen(Screen):
 			for widget, fixture, pattern in self.reusedWidgets:
 				self.formats.append(self.checkPaintedFixture(fixture, pattern))
 			run = {"page": self.page, "name": self.PAGES[self.page], "status": status, "seconds": after["time"] - self.before["time"], "cpuSeconds": after["cpuSeconds"] - self.before["cpuSeconds"], "before": self.before, "after": after, "memorySamples": self.memorySamples, "sourceSurfaces": self.formats, "renderer": renderer, "workload": "full screen invalidate at requested 20ms; page 6 recreates native sources; page 7 recreates and paints CPU and HW-requested surfaces including CPU verification; 8bit content cache may hit", "unsupported": ["16bit pixel alpha (RGB565 has no alpha channel)", "GPU timer query", "physical GPU memory accounting"], "timerIntervalsMs": self.measurements.distribution([(self.ticks[x] - self.ticks[x - 1]) * 1000 for x in range(1, len(self.ticks))]), "totals": {x[0]: sum(x[1]) for x in series.items() if not x[0].endswith("Us")}}
-			for name in ("nativeBytes", "contentBytes"):
+			for name in ("nativeBytes", "contentBytes", "lagPx", "queueDepth"):
 				run["totals"].pop(name, None)
 			run["peaks"] = {x: max(series.get(x, [0]) or [0]) for x in ("nativeBytes", "contentBytes")}
 			run["timingTotalsUs"] = {x: sum(series.get(x, [])) for x in ("nativeWaitUs", "nativeSyncUs")}
@@ -491,6 +491,9 @@ class GlesTestLabScreen(Screen):
 				run["workload"] = "content changes every 1200ms; native 400ms crossfade; excluded fast label changes every 100ms; no Python animation frame loop or full-screen invalidation"
 			for name in ("drawUs", "swapUs", "intervalUs", "nativeWaitUs", "nativeSyncUs"):
 				run[name] = self.measurements.distribution(series.get(name, []))
+			for name in ("queueAgeUs", "queueDepth", "lateUs", "lagPx", "pressToSwapUs"):
+				mask = {"lateUs": "eventFrames", "lagPx": "selectionFrames", "pressToSwapUs": "pressToSwapUs"}.get(name)
+				run[name] = self.measurements.distribution([value for i, value in enumerate(series.get(name, [])) if not mask or series[mask][i]])
 			self.measurements.runs.append(run)
 			self.saveResults()
 			rss = NumberScaler().scale(after.get("VmRSS", 0), style="Iec", maxNumLen=3, decimals=1)
