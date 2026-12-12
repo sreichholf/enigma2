@@ -247,7 +247,6 @@ void gShader::drawRect(float x, float y, float width, float height, float r, flo
 	float vertices[12] = {x, y, x, y + height, x + width, y, x + width, y, x, y + height, x + width, y + height};
 
 	bindVAO();
-	glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
 	glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	unbindVAO();
@@ -261,7 +260,6 @@ void gShader::drawRectBatch(const float* vertices, size_t vertex_count, float r,
 	glUniform4f(m_color_location, r, g, b, a);
 
 	bindVAO();
-	glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
 	const size_t bytes = vertex_count * 2 * sizeof(float);
 	ensureVboCapacity(bytes);
 	glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, vertices);
@@ -276,7 +274,6 @@ void gShader::drawColoredRectBatch(const float* vertices, size_t vertex_count) {
 	glUseProgram(m_colored_program_id);
 
 	bindColoredVAO();
-	glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
 	const size_t bytes = vertex_count * 6 * sizeof(float);
 	ensureVboCapacity(bytes);
 	glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, vertices);
@@ -291,7 +288,6 @@ void gShader::drawLine(float x1, float y1, float x2, float y2, float r, float g,
 	float vertices[4] = {x1, y1, x2, y2};
 
 	bindVAO();
-	glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
 	glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
 	glDrawArrays(GL_LINES, 0, 2);
 	unbindVAO();

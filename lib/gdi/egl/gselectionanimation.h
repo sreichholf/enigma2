@@ -2,6 +2,7 @@
 #define __lib_gdi_egl_gselectionanimation_h
 
 #include <lib/gdi/egl/ganimationeffects.h>
+#include <utility>
 
 class gEGLDC;
 struct gAnimationFrame;
@@ -9,6 +10,15 @@ struct gAnimationFrame;
 // Geometry and style of one listbox focus move.
 struct gSelectionSpec : gSelectionMove {
 	gBarStyle bar;
+
+	// ePtr has copy-only assignment. Transfer the vector separately so the
+	// generated copy assignment only handles the fixed-size fields and pixmap.
+	void takeFrom(gSelectionSpec& other) {
+		std::vector<gRGB> gradient;
+		gradient.swap(other.bar.gradient);
+		*this = other;
+		bar.gradient.swap(gradient);
+	}
 };
 
 // Listbox focus animation. The event renderer drives advance() once per composed
@@ -21,7 +31,7 @@ public:
 	};
 
 	gSelectionAnimation() = default;
-	explicit gSelectionAnimation(const gSelectionSpec& spec) : m_spec(spec) {}
+	explicit gSelectionAnimation(gSelectionSpec spec) : m_spec(std::move(spec)) {}
 
 	// The animation speed setting is policy for the selection model.
 	static void setSpeed(int speed);

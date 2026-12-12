@@ -160,3 +160,28 @@ and remaining uncertainty here. Hardware results are currently unverified.
   boundary records pixels, lag and timing in GlesTestLab's reserved vector.
   The UI serializes after capture. Tested bounded capture, dropped frames,
   schema alignment and peak reset locally. GPU and scanout timing unverified.
+
+- Single-rectangle clipping (moderate, shared) — compared direct and in-place
+  results, rectangle ordering and extents with the general intersection
+  algorithm across 180,000 input pairs including multi-rectangle regions.
+  In the local host test 10,000 repeated in-place single-rectangle clips went
+  from 10,000 allocations to zero. This is an allocation count, not a receiver
+  frame-time result. Representative device smoke tests remain unverified.
+
+- Selection gradient (moderate, GLES event and synchronous) — transfer the
+  opcode's gradient through the pending gesture and prepare opacity once per
+  target. Native tests cover all 256 alpha values, gradient storage identity,
+  superseded tokens and fast-repeat retargeting. Device visuals unverified.
+
+- GLES shader submission (low, GLES only) — removed six redundant array
+  buffer bind sites and set invariant sampler indices once per linked program.
+  `GLES_CHECK=1 tests/frameflow/run.sh` exercises real offscreen draws on Mesa
+  llvmpipe for the GLES2 and GLES3 shader paths, including alternating programs,
+  previous/current textures and shader reinitialization. Pixel checks passed
+  locally. This does not measure receiver GPU performance.
+
+- Selection command construction (moderate, shared painter) — the listbox
+  passes existing gradient storage by reference. After capability and lock
+  checks the painter copies it once into the queue-owned command. Public
+  submission and completion semantics are unchanged. Checked with and without
+  EGL and ran the host suite. Target allocation profiles remain pending.

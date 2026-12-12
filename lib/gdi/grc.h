@@ -346,6 +346,7 @@ class gPainter
 	friend class gRC;
 
 	gOpcode *beginptr;
+	void submitAnimation(std::unique_ptr<gAnimationSpec> spec);
 	void begin(const eRect &rect);
 	void end();
 

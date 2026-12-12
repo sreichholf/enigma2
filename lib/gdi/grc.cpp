@@ -904,10 +904,15 @@ void gPainter::startAnimation(const gAnimationSpec &spec)
 			spec.completion->done = true;
 		return;
 	}
+	submitAnimation(std::make_unique<gAnimationSpec>(spec));
+}
+
+void gPainter::submitAnimation(std::unique_ptr<gAnimationSpec> spec)
+{
 	gOpcode o;
 	o.opcode = gOpcode::startAnimation;
 	o.dc = m_dc.grabRef();
-	o.parm.animationSpec = new gAnimationSpec(spec);
+	o.parm.animationSpec = spec.release();
 	m_rc->submit(o);
 }
 
@@ -937,17 +942,22 @@ void gPainter::sendListboxAnimation(const gSelectionMove &move, const gRGB &back
 	const std::vector<gRGB> &gradientColors, uint8_t gradientOrientation, bool gradientAlphaBlend,
 	int radius, uint8_t radiusEdges, gPixmap *selectionPixmap)
 {
-	gAnimationSpec spec;
-	spec.kind = gAnimationKind::Selection;
-	static_cast<gSelectionMove&>(spec.selection) = move;
-	spec.selection.backgroundColor = backgroundColor;
-	spec.selection.gradientColors = gradientColors;
-	spec.selection.gradientOrientation = gradientOrientation;
-	spec.selection.gradientAlphaBlend = gradientAlphaBlend;
-	spec.selection.radius = radius;
-	spec.selection.radiusEdges = radiusEdges;
-	spec.selection.selectionPixmap = selectionPixmap;
-	startAnimation(spec);
+	// This internal selection command has no completion token. Build it
+	// directly in queue-owned storage after the same checks as startAnimation.
+	if (m_dc->islocked() || !m_dc->supportsAnimation(gAnimationKind::Selection))
+		return;
+	auto spec = std::make_unique<gAnimationSpec>();
+	spec->kind = gAnimationKind::Selection;
+	auto& selection = spec->selection;
+	static_cast<gSelectionMove&>(selection) = move;
+	selection.backgroundColor = backgroundColor;
+	selection.gradientColors = gradientColors;
+	selection.gradientOrientation = gradientOrientation;
+	selection.gradientAlphaBlend = gradientAlphaBlend;
+	selection.radius = radius;
+	selection.radiusEdges = radiusEdges;
+	selection.selectionPixmap = selectionPixmap;
+	submitAnimation(std::move(spec));
 }
 
 void gPainter::sendListboxAnimationCancel(unsigned long long source)

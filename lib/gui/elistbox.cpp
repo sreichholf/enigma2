@@ -678,8 +678,10 @@ int eListbox::event(int event, void *data, void *data2)
 			gRGB selectionColor = style->getColor(eWindowStyleSkinned::colListboxBackgroundSelected);
 			if (m_style.is_set.background_color_selected)
 				selectionColor = m_style.m_background_color_selected;
+			// Both alternatives must be lvalues or the conditional copies the gradient.
+			const std::vector<gRGB> noGradient;
 			painter.sendListboxAnimation(move, selectionColor,
-				m_style.m_gradient_set[1] ? m_style.m_gradient_colors[1] : std::vector<gRGB>(),
+				m_style.m_gradient_set[1] ? m_style.m_gradient_colors[1] : noGradient,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_direction[1] : 0,
 				m_style.m_gradient_set[1] ? m_style.m_gradient_alphablend[1] : false,
 				m_style.cornerRadius(1), m_style.cornerRadiusEdges(1), m_style.m_selection);
