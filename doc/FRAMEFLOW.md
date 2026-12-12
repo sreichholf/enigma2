@@ -75,7 +75,7 @@ with and without GlesTestLab.
 
 ### 3. Scheduling and pacing
 
-- [ ] Schedule event frames using monotonic time and the output refresh period where known. Retain the current fallback for unknown displays.
+- [x] Schedule event frames using monotonic time and the output refresh period where known. Retain the current fallback for unknown displays.
 - [ ] Skip missed states, combine compatible presentations, keep initial response immediate and sleep when idle.
 - [ ] Check queue fairness by elapsed time and preserve repaint barriers.
 
@@ -172,6 +172,18 @@ and remaining uncertainty here. Hardware results are currently unverified.
   opcode's gradient through the pending gesture and prepare opacity once per
   target. Native tests cover all 256 alpha values, gradient storage identity,
   superseded tokens and fast-repeat retargeting. Device visuals unverified.
+
+- Event cadence (moderate, event deadlines only) — gRC compares and waits
+  in microseconds. The optional GLES clock accepts a measured rate via EGL
+  or a manual millihertz setting. Host tests cover missing and malformed
+  rates, fractional timing, jitter and long stalls. EGL and non-EGL translation
+  units checked locally. Device pacing and automatic rate discovery unverified.
+
+- Presentation merging (high, opt-in paced GLES only) — the first frame
+  presents immediately. A completed repaint before the next deadline updates
+  captures, targets and tokens but leaves the pending wakeup in place.
+  Tested early, on-time and overdue requests with a simulated clock.
+  Device checks for live windows, rapid repeats and wrap landings are pending.
 
 - GLES shader submission (low, GLES only) — removed six redundant array
   buffer bind sites and set invariant sampler indices once per linked program.

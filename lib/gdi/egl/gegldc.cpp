@@ -3826,8 +3826,7 @@ bool gEGLDC::updateSelectionTarget(gSelectionSpec& next, gAnimationToken complet
 	m_event_animation.newFrame = m_scene_frame_texture;
 	m_selection.clearRepaint();
 	m_event_animation.selection->retarget(next, e2eglNowUs());
-	m_animation_deadline = e2eglNowUs();
-	renderAnimationFrame();
+	presentEventUpdate();
 	return true;
 }
 
@@ -3976,9 +3975,27 @@ bool gEGLDC::updateSelectionDamageTarget(gSelectionSpec& next, gAnimationToken c
 			m_selection.bounds().x(), m_selection.bounds().y(), m_selection.bounds().width(), m_selection.bounds().height(),
 			m_selection.damage().x(), m_selection.damage().y(), m_selection.damage().width(), m_selection.damage().height());
 	m_event_animation.selection->retarget(next, e2eglNowUs());
-	m_animation_deadline = e2eglNowUs();
-	renderAnimationFrame();
+	presentEventUpdate();
 	return true;
+}
+
+unsigned int gEGLDC::eventFramePeriodUs() const
+{
+	const char* rate = getenv("E2EGL_FRAMEFLOW_MHZ");
+	if (!rate || strcmp(rate, "auto"))
+		return gEventFrameClock::configuredPeriod(rate);
+
+	// Query the output at gesture start, never the decoder's input fps.
+	if (m_egl_surface == EGL_NO_SURFACE ||
+		!hasExtension(eglQueryString(m_egl_display, EGL_EXTENSIONS), "EGL_ANGLE_sync_control_rate"))
+		return 0;
+	using GetRate = EGLBoolean (EGLAPIENTRY *)(EGLDisplay, EGLSurface, EGLint*, EGLint*);
+	const auto getRate = reinterpret_cast<GetRate>(eglGetProcAddress("eglGetMscRateANGLE"));
+	EGLint numerator = 0, denominator = 0;
+	if (!getRate || !getRate(m_egl_display, m_egl_surface, &numerator, &denominator) ||
+		numerator <= 0 || denominator <= 0)
+		return 0;
+	return gEventFrameClock::periodUs(numerator, denominator);
 }
 
 bool gEGLDC::startEventAnimation(GLuint oldFrame, GLuint newFrame, bool scene, const eRect& source, bool show, int durationMs, std::shared_ptr<gAnimationEffect> effect, int style, bool compact, gAnimationToken completion)
@@ -4008,6 +4025,7 @@ bool gEGLDC::startEventAnimation(GLuint oldFrame, GLuint newFrame, bool scene, c
 	m_event_animation.oldFrame = oldFrame;
 	m_event_animation.newFrame = newFrame;
 	m_event_animation.source = source;
+	m_event_animation.clock.start(eventFramePeriodUs());
 	m_event_animation.started = e2eglNowUs();
 	m_event_animation.durationMs = durationMs;
 	m_event_animation.style = style;
@@ -4101,6 +4119,22 @@ void gEGLDC::abortEventAnimation()
 			animation.is_selection, animation.frames, elapsed_us);
 }
 
+// Retargeting, captures and token handoff have already happened at flush.
+// Only the presentation may be deferred. The initial frame remains immediate
+// and gRC wakes at the unchanged deadline even if there are no more opcodes.
+void gEGLDC::presentEventUpdate()
+{
+	const auto due = m_animation_deadline.load();
+	if (!due)
+		return;
+	const auto now = e2eglNowUs();
+	if (m_event_animation.clock.defer(due, now))
+		return;
+	if (!m_event_animation.clock.paced() && m_event_animation.selection)
+		m_animation_deadline = now;
+	renderAnimationFrame();
+}
+
 void gEGLDC::renderAnimationFrame()
 {
 	std::lock_guard<std::recursive_mutex> lock(m_egl_mutex);
@@ -4112,6 +4146,7 @@ void gEGLDC::renderAnimationFrame()
 		abortEventAnimation();
 		return;
 	}
+	const auto deadline = m_animation_deadline.load();
 	const unsigned long long started = e2eglNowUs();
 	EventAnimation& animation = m_event_animation;
 	// The velocity model keeps one gesture alive and only moves the bar; the
@@ -4136,9 +4171,8 @@ void gEGLDC::renderAnimationFrame()
 	// gesture's damage; only that area is composed.
 	const bool damage_frame = !animation.scene && animation.selection;
 #ifdef ENABLE_GLES_TESTLAB
-	const auto due = m_animation_deadline.load();
 	++m_frame_stats.eventFrames;
-	m_frame_stats.lateUs = started > due ? started - due : 0;
+	m_frame_stats.lateUs = started > deadline ? started - deadline : 0;
 	m_frame_stats.damagePixels = rectPixels(damage_frame ? m_selection.damage() : fullFrame);
 	if (animation.selection) {
 		++m_frame_stats.selectionFrames;
@@ -4176,11 +4210,9 @@ void gEGLDC::renderAnimationFrame()
 	if (damage_frame ? swapWindowFramebuffer() : presentAnimationFrame())
 		logAndResetFrameStats();
 	++animation.frames;
-	/* Next slot from this frame; late states are skipped by time-based progress. */
-	if (animation.selection)
-		m_animation_deadline = started + (unsigned long long)(animation.selection->nextFrameDelayMs() * 1000.0f);
-	else
-		m_animation_deadline = started + 16000ULL;
+	const unsigned int fallback = animation.selection
+		? static_cast<unsigned int>(animation.selection->nextFrameDelayMs() * 1000.0f) : 16000;
+	m_animation_deadline = animation.clock.next(deadline, started, fallback);
 }
 
 eRect gEGLDC::currentSpinnerRect() const {
@@ -4836,7 +4868,7 @@ void gEGLDC::exec(const gOpcode* opcode) {
 					else
 						m_event_animation.newFrame = m_compactNew;
 				}
-				renderAnimationFrame();
+				presentEventUpdate();
 				gDC::exec(opcode);
 				break;
 			}
@@ -4850,8 +4882,7 @@ void gEGLDC::exec(const gOpcode* opcode) {
 					// scene becomes the new new state. The target is unchanged.
 					m_event_animation.newFrame = m_scene_frame_texture;
 					m_selection.clearRepaint();
-					m_animation_deadline = e2eglNowUs();
-					renderAnimationFrame();
+					presentEventUpdate();
 				} else if (m_selection.repaintPending() && selectionDamageGesture()) {
 					// The same for a damage gesture: fold the repainted part of the
 					// list into the after-frame, nothing when the list was untouched.
@@ -4865,8 +4896,7 @@ void gEGLDC::exec(const gOpcode* opcode) {
 							eDebug("[e2egl:listbox] capture reason=repaint rect=%d,%d %dx%d",
 								dirty.x(), dirty.y(), dirty.width(), dirty.height());
 						m_selection.clearRepaint();
-						m_animation_deadline = e2eglNowUs();
-						renderAnimationFrame();
+						presentEventUpdate();
 					}
 				} else {
 					// No gesture to keep: show the repainted listbox state.

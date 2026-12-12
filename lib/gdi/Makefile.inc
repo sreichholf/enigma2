@@ -76,6 +76,7 @@ gdi_libenigma_gdi_a_SOURCES += \
 gdiinclude_HEADERS += \
 	gdi/egl/egl_config.h \
 	gdi/egl/ganimationeffects.h \
+	gdi/egl/geventframeclock.h \
 	gdi/egl/ganimationstyles.h \
 	gdi/egl/gselectionanimation.h \
 	gdi/egl/gselectiongesture.h \

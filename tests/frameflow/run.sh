@@ -19,6 +19,8 @@ compile tests/frameflow/region.cpp lib/gdi/region.cpp lib/gdi/erect.cpp -o "$bui
 compile -DHAVE_EGL -DENABLE_GLES_TESTLAB tests/frameflow/selection.cpp lib/gdi/egl/gselectiongesture.cpp \
 	lib/gdi/egl/gselectionanimation.cpp lib/gdi/erect.cpp -o "$build/selection"
 "$build/selection"
+compile tests/frameflow/clock.cpp -o "$build/clock"
+"$build/clock"
 if [ "${GLES_CHECK:-0}" = 1 ]; then
 	compile -DHAVE_EGL -DHAVE_GLES3 tests/frameflow/gles.cpp lib/gdi/egl/gles_version.cpp \
 		lib/gdi/egl/shader/gshader.cpp lib/gdi/egl/shader/gadvanced_shader.cpp \

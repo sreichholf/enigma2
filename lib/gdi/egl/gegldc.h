@@ -16,6 +16,7 @@
 #include <lib/gdi/egl/ganimationeffects.h>
 #include <lib/gdi/egl/gselectionanimation.h>
 #include <lib/gdi/egl/gselectiongesture.h>
+#include <lib/gdi/egl/geventframeclock.h>
 #include <lib/gdi/gfont_atlas.h>
 #include <lib/gdi/gmaindc.h>
 #ifdef DREAMNEXTGEN
@@ -105,7 +106,10 @@ private:
 
 	PendingWindowAnimation m_pending_window_animation;
 
+	unsigned int eventFramePeriodUs() const;
+	void presentEventUpdate();
 	struct EventAnimation {
+		gEventFrameClock clock;
 		bool is_selection = false;
 		bool compact = false;
 		bool scene = false;
