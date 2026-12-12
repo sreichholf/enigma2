@@ -5,9 +5,10 @@
 #ifndef SWIG
 #include <array>
 
-// Wall-clock renderer counters, not GPU timer-query measurements.
+// Renderer counters and optional asynchronous event composition timing.
 struct gRenderTestFrame {
-	std::array<unsigned long long, 44> values;
+	enum Column { endUs = 0, intervalUs, queueDepth = 42, queueAgeUs, eventStartUs, gpuEventNs, pressUs, invalidatedUs, submittedUs, dispatchedUs, missedSlots, count };
+	std::array<unsigned long long, count> values;
 };
 #endif
 
@@ -24,7 +25,9 @@ public:
 	static int verifyColorBars(ePtr<gPixmap>& pixmap);
 	static int verifyPadding(ePtr<gPixmap>& pixmap);
 #ifndef SWIG
-	static unsigned long long submissionTime();
+	static bool capturing();
+	static void recordGpu(unsigned long long startUs, unsigned long long ns);
+	static unsigned long long captureTime();
 	static void recordDequeue(unsigned long long submitted, unsigned int depth);
 	static void recordFrame(const gRenderTestFrame& frame);
 #endif

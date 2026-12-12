@@ -26,6 +26,9 @@ public:
 
 	void start(unsigned int period) { m_period = period; }
 	bool paced() const { return m_period != 0; }
+	unsigned long long missedSlots(unsigned long long lateUs) const {
+		return m_period ? lateUs / m_period : 0;
+	}
 
 	// Only called after a complete repaint. Keep the pending wakeup when
 	// multiple targets or live repaints arrive within one display interval.
