@@ -140,6 +140,9 @@ void gSelectionAnimation::retarget(gSelectionSpec& spec, unsigned long long now_
 	}
 
 	m_spec = spec;
+#ifdef ENABLE_GLES_TESTLAB
+	m_sampled = false;
+#endif
 	m_reached = false;
 
 	const float interval_ms = computeIntervalMs(spec, now_us, m_target_us);

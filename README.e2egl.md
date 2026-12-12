@@ -6,6 +6,8 @@ the CPU. It consumes the normal `gRC` opcode stream, so skins, widgets and
 Python code keep working unchanged. If the backend cannot initialise, enigma2
 falls back to `gFBDC`.
 
+See the [FrameFlow roadmap and validation guide](doc/FRAMEFLOW.md) for event-driven GLES and shared rendering work.
+
 Main files:
 
 | Area | Files |
@@ -558,3 +560,28 @@ All variables are read once at first use.
 - The `sdl` window provider is built only with `--with-libsdl`; Wayland goes
   through SDL when `--with-wayland-egl` is also given. There is no standalone
   Wayland provider.
+
+## FrameFlow measurements
+
+Build with `--with-egl --enable-gles-testlab`. For an interactive run on a
+receiver, call `gRenderTest.startCapture(4096)` from the Enigma2 Python context,
+exercise a scenario, then save the JSON returned by `gRenderTest.stopCapture()`.
+Only stop a capture that you started successfully. No per-frame log is needed.
+
+Recorder schema 4 appends the following columns to the existing samples.
+
+| Column | Meaning |
+| --- | --- |
+| queueDepth, queueAgeUs | Maximum outstanding commands (including the dequeued one) and maximum enqueue-to-dispatch delay sampled since the last frame |
+| snapshotPixels, snapshotAllocations | Physical pixels copied to snapshot textures and snapshot storage definitions, including compact captures |
+| eventFrames, lateUs | Event compositions and lateness at composition start relative to the software deadline |
+| selectionFrames, lagPx | Selection compositions and remaining distance on the largest axis in logical pixels |
+| pressToSwapUs | Latest cursor press to first renderer completion for a target, zero when unavailable |
+| damagePixels | Logical composition bounds for the event frame, full screen on the scene path |
+
+The existing copyPixels count includes compact captures and texture draws.
+Do not add it to snapshotPixels to estimate traffic. Queue measurements include
+all commands on the rendering thread. These are CPU measurements. A swap
+return does not establish physical display time. Use the [validation guide](doc/FRAMEFLOW.md)
+to compare runs. Run `tests/frameflow/run.sh` from the repository root for the
+native checks with the project development headers available.

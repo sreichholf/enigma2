@@ -4,6 +4,9 @@
 #include <condition_variable>
 #include <mutex>
 #include <lib/gdi/grc.h>
+#ifdef ENABLE_GLES_TESTLAB
+#include <lib/gdi/grendertest.h>
+#endif
 #include <lib/gdi/font.h>
 #include <lib/base/init.h>
 #include <lib/base/init_num.h>
@@ -118,6 +121,9 @@ void gRC::submit(const gOpcode &o)
 		int free = rp - wp;
 		if (free <= 0)
 			free += MAXSIZE;
+#ifdef ENABLE_GLES_TESTLAB
+		m_submitted[wp] = gRenderTest::submissionTime();
+#endif
 		queue[wp++] = o;
 		if (wp == MAXSIZE)
 			wp = 0;
@@ -198,6 +204,10 @@ void *gRC::thread()
 				}
 			}
 
+#ifdef ENABLE_GLES_TESTLAB
+			const auto submitted = m_submitted[rp];
+			const unsigned int depth = (wp - rp + MAXSIZE) % MAXSIZE;
+#endif
 			gOpcode o(queue[rp++]);
 			if (rp == MAXSIZE)
 				rp = 0;
@@ -205,6 +215,10 @@ void *gRC::thread()
 				--animation_drain;
 #ifndef SYNC_PAINT
 			pthread_mutex_unlock(&mutex);
+#endif
+#ifdef ENABLE_GLES_TESTLAB
+			if (submitted)
+				gRenderTest::recordDequeue(submitted, depth);
 #endif
 			if (o.opcode == gOpcode::shutdown)
 				break;

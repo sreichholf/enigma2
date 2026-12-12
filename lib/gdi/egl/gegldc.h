@@ -210,6 +210,14 @@ private:
 		unsigned int frame_copy_draws = 0;
 		unsigned int texture_uploads = 0;
 #ifdef ENABLE_GLES_TESTLAB
+		unsigned long long snapshotPixels = 0;
+		unsigned int snapshotAllocations = 0;
+		unsigned long long eventFrames = 0;
+		unsigned long long lateUs = 0;
+		unsigned long long selectionFrames = 0;
+		unsigned long long lagPx = 0;
+		unsigned long long pressUs = 0;
+		unsigned long long damagePixels = 0;
 		unsigned int ionUploads = 0;
 		unsigned long long ionAvoidedBytes = 0;
 #endif

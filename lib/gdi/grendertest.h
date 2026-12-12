@@ -7,7 +7,7 @@
 
 // Wall-clock renderer counters, not GPU timer-query measurements.
 struct gRenderTestFrame {
-	std::array<unsigned long long, 34> values;
+	std::array<unsigned long long, 44> values;
 };
 #endif
 
@@ -24,6 +24,8 @@ public:
 	static int verifyColorBars(ePtr<gPixmap>& pixmap);
 	static int verifyPadding(ePtr<gPixmap>& pixmap);
 #ifndef SWIG
+	static unsigned long long submissionTime();
+	static void recordDequeue(unsigned long long submitted, unsigned int depth);
 	static void recordFrame(const gRenderTestFrame& frame);
 #endif
 };

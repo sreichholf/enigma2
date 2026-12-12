@@ -43,6 +43,14 @@ public:
 	// Synchronous per-chunk mode: compose(frame.progress) drives the bar.
 	void startSync() { m_sync = true; }
 
+#ifdef ENABLE_GLES_TESTLAB
+	unsigned long long takePressSample() {
+		const auto press = m_sampled ? 0 : m_spec.press_us;
+		m_sampled = true;
+		return press;
+	}
+#endif
+	const eRect& moving() const { return m_moving; }
 	bool reached() const { return m_reached; }
 	float velocity() const { return m_velocity; }
 	float intervalMs() const { return m_interval_ms; }
@@ -62,6 +70,9 @@ private:
 	static float repeatVelocity(float distance_px, int row_px, float interval_ms, float configured);
 
 	gSelectionSpec m_spec;
+#ifdef ENABLE_GLES_TESTLAB
+	bool m_sampled = false;
+#endif
 	bool m_sync = false;
 
 	float m_x = 0.0f;

@@ -18,6 +18,14 @@ unsigned int captureLimit = 0;
 unsigned int captureDropped = 0;
 unsigned long long captureStart = 0;
 
+// The render thread consumes the queue and finishes the frame. Never take
+// the capture mutex while holding the command queue lock.
+struct QueueSample {
+	unsigned long long age = 0;
+	unsigned int depth = 0;
+};
+thread_local QueueSample queueSample;
+
 unsigned long long monotonicUs()
 {
 	timespec value;
@@ -40,17 +48,35 @@ bool gRenderTest::startCapture(int limit)
 	return true;
 }
 
+unsigned long long gRenderTest::submissionTime()
+{
+	return captureActive.load(std::memory_order_relaxed) ? monotonicUs() : 0;
+}
+
+void gRenderTest::recordDequeue(unsigned long long submitted, unsigned int depth)
+{
+	const auto now = monotonicUs();
+	if (now >= submitted)
+		queueSample.age = std::max(queueSample.age, now - submitted);
+	queueSample.depth = std::max(queueSample.depth, depth);
+}
+
 void gRenderTest::recordFrame(const gRenderTestFrame& frame)
 {
+	const auto queue = queueSample;
+	queueSample = {};
 	if (!captureActive.load())
 		return;
 	std::lock_guard<std::mutex> lock(captureMutex);
 	// Exclude a frame that began before capture; values[1] includes idle time.
 	if (!captureActive.load() || frame.values[0] < frame.values[1] || frame.values[0] - frame.values[1] < captureStart)
 		return;
-	if (captureFrames.size() < captureLimit)
+	if (captureFrames.size() < captureLimit) {
 		captureFrames.push_back(frame);
-	else
+		auto& values = captureFrames.back().values;
+		values[values.size() - 2] = queue.depth;
+		values.back() = queue.age;
+	} else
 		++captureDropped;
 }
 
@@ -68,9 +94,9 @@ std::string gRenderTest::stopCapture()
 		end = monotonicUs();
 	}
 	std::ostringstream result;
-	result << "{\"schema\":3,\"gpuTimerQuery\":false,\"scanoutConfirmed\":false,\"startUs\":" << start
+	result << "{\"schema\":4,\"gpuTimerQuery\":false,\"scanoutConfirmed\":false,\"startUs\":" << start
 		<< ",\"endUs\":" << end << ",\"dropped\":" << dropped
-		<< ",\"columns\":[\"endUs\",\"intervalUs\",\"drawUs\",\"swapUs\",\"fillUs\",\"rectUs\",\"blitUs\",\"textUs\",\"copyUs\",\"uploadBytes\",\"uploads\",\"ionUploads\",\"ionAvoidedBytes\",\"clutUploads\",\"convertedUploads\",\"fillOps\",\"gradientOps\",\"roundedOps\",\"blitOps\",\"glyphs\",\"frameCopies\",\"copyPixels\",\"rgb565Uploads\",\"dmabufImports\",\"importFailures\",\"cpuUploadBytes\",\"importedBytes\",\"nativeWrites\",\"nativeWaitUs\",\"nativeSyncUs\",\"nativeSyncFailures\",\"nativeBytes\",\"contentBlits\",\"contentBytes\"],\"frames\":[";
+		<< ",\"columns\":[\"endUs\",\"intervalUs\",\"drawUs\",\"swapUs\",\"fillUs\",\"rectUs\",\"blitUs\",\"textUs\",\"copyUs\",\"uploadBytes\",\"uploads\",\"ionUploads\",\"ionAvoidedBytes\",\"clutUploads\",\"convertedUploads\",\"fillOps\",\"gradientOps\",\"roundedOps\",\"blitOps\",\"glyphs\",\"frameCopies\",\"copyPixels\",\"rgb565Uploads\",\"dmabufImports\",\"importFailures\",\"cpuUploadBytes\",\"importedBytes\",\"nativeWrites\",\"nativeWaitUs\",\"nativeSyncUs\",\"nativeSyncFailures\",\"nativeBytes\",\"contentBlits\",\"contentBytes\",\"snapshotPixels\",\"snapshotAllocations\",\"eventFrames\",\"lateUs\",\"selectionFrames\",\"lagPx\",\"pressToSwapUs\",\"damagePixels\",\"queueDepth\",\"queueAgeUs\"],\"frames\":[";
 	bool first = true;
 	for (const auto& frame : frames) {
 		if (!first) result << ',';

@@ -291,6 +291,9 @@ class gRC : public iObject, public sigc::trackable
 	void *thread();
 
 	gOpcode queue[MAXSIZE];
+#ifdef ENABLE_GLES_TESTLAB
+	unsigned long long m_submitted[MAXSIZE] = {};
+#endif
 	int rp, wp;
 
 	eFixedMessagePump<int> m_notify_pump;

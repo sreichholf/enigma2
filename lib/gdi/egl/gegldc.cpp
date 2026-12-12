@@ -1474,7 +1474,11 @@ void gEGLDC::logAndResetFrameStats() {
 		m_frame_stats.texture_dmabuf_uploads, m_frame_stats.nativeImportFailures, m_frame_stats.cpuUploadBytes,
 		m_frame_stats.importedBytes, m_frame_stats.nativeWrites, m_frame_stats.nativeWaitUs,
 		m_frame_stats.nativeSyncUs, m_frame_stats.nativeSyncFailures, m_frame_stats.nativeBytes,
-		m_frame_stats.contentBlits, gContentTransition::liveBytes.load()}}});
+		m_frame_stats.contentBlits, gContentTransition::liveBytes.load(),
+		m_frame_stats.snapshotPixels, m_frame_stats.snapshotAllocations, m_frame_stats.eventFrames,
+		m_frame_stats.lateUs, m_frame_stats.selectionFrames, m_frame_stats.lagPx,
+		m_frame_stats.pressUs && now_us >= m_frame_stats.pressUs ? now_us - m_frame_stats.pressUs : 0,
+		m_frame_stats.damagePixels}}});
 #endif
 	resetFrameStats(now_us);
 }
@@ -2986,6 +2990,9 @@ bool gEGLDC::ensureFrameTexture(GLuint& texture) {
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+#ifdef ENABLE_GLES_TESTLAB
+		++m_frame_stats.snapshotAllocations;
+#endif
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, capture_width, capture_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glBindTexture(GL_TEXTURE_2D, 0);
 	}
@@ -3019,7 +3026,12 @@ bool gEGLDC::copyCurrentFrameToTexture(GLuint& texture) {
 		++frame_capture_log_count;
 		eDebug("[gEGLDC] captured frame texture %dx%d logical=%dx%d", m_frame_texture_width, m_frame_texture_height, m_width, m_height);
 	}
-	return glGetError() == GL_NO_ERROR;
+	const bool ok = glGetError() == GL_NO_ERROR;
+#ifdef ENABLE_GLES_TESTLAB
+	if (ok)
+		m_frame_stats.snapshotPixels += (unsigned long long)m_frame_texture_width * m_frame_texture_height;
+#endif
+	return ok;
 }
 
 void gEGLDC::captureCurrentFrameAsLast() {
@@ -3266,6 +3278,10 @@ bool gEGLDC::captureCompactTexture(GLuint& texture, const eRect& source)
 	}
 	++m_frame_stats.frame_copy_draws;
 	m_frame_stats.frame_copy_pixels += rectPixels(rect);
+#ifdef ENABLE_GLES_TESTLAB
+	m_frame_stats.snapshotPixels += rectPixels(rect);
+	m_frame_stats.snapshotAllocations += !existing;
+#endif
 	return true;
 }
 
@@ -3916,6 +3932,9 @@ bool gEGLDC::copyFrameRectToTexture(GLuint& texture, const eRect& rect) {
 	if (glGetError() != GL_NO_ERROR)
 		return false;
 	++m_frame_stats.frame_captures;
+#ifdef ENABLE_GLES_TESTLAB
+	m_frame_stats.snapshotPixels += rectPixels(source);
+#endif
 	return true;
 }
 
@@ -4125,6 +4144,18 @@ void gEGLDC::renderAnimationFrame()
 	// Without a scene FBO the preserved surface keeps everything outside the
 	// gesture's damage; only that area is composed.
 	const bool damage_frame = !animation.scene && animation.selection;
+#ifdef ENABLE_GLES_TESTLAB
+	const auto due = m_animation_deadline.load();
+	++m_frame_stats.eventFrames;
+	m_frame_stats.lateUs = started > due ? started - due : 0;
+	m_frame_stats.damagePixels = rectPixels(damage_frame ? m_selection.damage() : fullFrame);
+	if (animation.selection) {
+		++m_frame_stats.selectionFrames;
+		m_frame_stats.lagPx = gSelectionAnimation::distance(animation.selection->moving(), animation.selection->to());
+		// Record only the first presentation for a new target.
+		m_frame_stats.pressUs = animation.selection->takePressSample();
+	}
+#endif
 	if (damage_frame) {
 		bindWindowFramebuffer();
 		glEnable(GL_SCISSOR_TEST);
