@@ -51,14 +51,66 @@ fallback in an EGL build, synchronous painting, event animations off, scene
 FBO, preserved swap with damage, unsupported capability fallback and builds
 with and without GlesTestLab.
 
+## Backend boundaries and handoff
+
+The GUI submits painter commands to the shared gRC FIFO. Each command holds
+a device context reference through execution. gRC dequeues under its mutex,
+then releases the lock before dispatch and presentation. A due event frame
+can run between commands only with the device context's permission. The
+existing drain count services commands queued during a frame. A selection
+repaint pauses stepping until the flush makes the scene consistent. The
+gesture owns the pending completion token and hands it off at retarget.
+
+Software and 2D use common clipping before device dispatch. The pixmap code
+decides whether to use the accelerator based on backing, thresholds and format.
+FrameFlow leaves these decisions, synchronization and fallback unchanged.
+GLES keeps GL objects on its context. Window events use the scene FBO.
+Selection events can also use the preserved surface with damage. The scene
+and preserved paths have different snapshot and restoration requirements.
+
+### Reproduce the host checks
+
+From the repository root on Linux with C++17, Python 3.10+ and development
+headers for Python, sigc++ 2.0, FreeType, EGL and GLES installed, run
+
+```sh
+BUILD_CHECK=1 GLES_CHECK=1 RENDER_CHECK=1 tests/frameflow/run.sh
+```
+
+The default run checks the native recorder, region equivalence, selection
+model and deadlines. BUILD_CHECK adds syntax checks of affected translation
+units across six configurations. For SYNC_PAINT the runner overlays a temporary
+header because grc.h explicitly undefines it. GLES_CHECK adds pixel tests
+using EGL surfaceless pbuffers, available with Mesa. RENDER_CHECK drives the
+real gEGLDC through paint commands on Mesa (llvmpipe) in an X11 window on a
+private Xvfb display, and checks what the window shows. It runs once on the
+preserved-swap damage path and once on the scene framebuffer path and needs
+Xvfb plus X11 and SDL2 development headers. Each binary pins the animation
+options it needs, verifies that it runs the intended path and aborts a test
+after 60 s. The tests own the animation clock, so frames are deterministic.
+They cover a glide, an empty flush mid-gesture, key-repeat retargeting,
+cancellation, OSD moves (also with an injected eglMakeCurrent or frame copy
+failure), suspend and resume, and overlapping window animations. For a custom sysroot
+supply CXXFLAGS with the development include paths. These checks complement
+a target image build and the two receiver smoke tests.
+
+For the next device run, start with all FrameFlow options unset. Compare one
+option at a time against the same binary and workload, then test combinations.
+See [FrameFlow measurements](../README.e2egl.md#frameflow-measurements).
+Keep scene and preserved results separate. In particular compare selection
+lag, input-to-swap, damage and snapshot pixels during a sustained repeat,
+a direction reversal and an unrelated widget repaint. Reset all options to
+return to legacy cadence and full listbox captures.
+
 ## Roadmap
 
 ### 0. Baseline and compatibility
 
 - [x] Publish this roadmap and link it from the EGL guide.
 - [ ] Record device and driver identities and capture repeatable baseline runs.
-- [ ] Map backend boundaries, queue ownership and presentation dependencies.
-- [ ] Establish build checks and automated software and representative device comparisons.
+- [x] Map backend boundaries, queue ownership and presentation dependencies.
+- [x] Establish repeatable host compile checks and region equivalence tests.
+- [ ] Record representative device comparisons.
 
 ### 1. Observability
 
@@ -83,13 +135,14 @@ with and without GlesTestLab.
 ### 4. Obsolete work
 
 - [ ] Merge compatible invalidations and supersede obsolete visual targets before costly preparation.
-- [ ] Separate target updates from presentation. Respect flush, paint and lifetime barriers, all logical navigation, callbacks and completion tokens.
+- [x] Separate target updates from presentation. Respect flush, paint and lifetime barriers, all logical navigation, callbacks and completion tokens.
 - [ ] Verify bounded queue age under sustained input faster than refresh.
 
 ### 5. Damage and bandwidth
 
-- [ ] Track previous, current and pending damage. Retire only restored regions whose contents are valid.
-- [ ] Bound selection damage over long gestures, reduce snapshot copies and reuse storage.
+- [x] Track previous, current and pending damage. Retire only restored regions whose contents are valid.
+- [x] Implement opt-in damage retirement and partial snapshot updates on unscaled preserved surfaces.
+- [ ] Measure long gestures and visual equivalence on receivers.
 - [ ] Evaluate partial scene and window composition, redundant clears and preserved-swap cost. Fall back to full composition when needed.
 
 ### 6. Resource lifetime
@@ -101,12 +154,14 @@ with and without GlesTestLab.
 ### 7. GPU execution
 
 - [ ] Audit stalls, busy resources and implicit synchronization. Measure bounded rotation where contention exists.
-- [ ] Eliminate redundant binds with explicit state invalidation. Batch only dependency-safe operations.
+- [x] Remove duplicate vertex buffer binds and cache sampler units per linked program.
+- [ ] Evaluate broader state caching and dependency-safe batching after profiling.
 - [ ] Measure blending, overdraw, pass switches and attachment discard where supported. Preserve platform workarounds.
 
 ### 8. Retained composition experiment
 
-- [ ] Prototype opt-in reuse of normal and selected row content and static window layers for compatible transforms.
+- [x] Prototype opt-in reuse of unchanged selection snapshot regions.
+- [ ] Evaluate separate normal and selected row caches and static window layers for compatible transforms.
 - [ ] Invalidate on content, geometry, font, skin or effect changes. Bound GPU memory and fall back to snapshots.
 - [ ] Promote only measured improvements without visual or compatibility regressions.
 
@@ -225,6 +280,11 @@ and remaining uncertainty here. Hardware results are currently unverified.
   With two adjacent repainted rows, the model copies three rows instead of
   twenty after warmup. Real clip sizes and driver bandwidth are unverified.
 
+- Host matrix — syntax checks passed for the shared translation units with
+  default and HiSilicon dispatch, synchronous painting without EGL, GLES2,
+  GLES3 with TestLab, and synchronous painting with EGL. No target build,
+  accelerator execution or receiver comparison is implied by these checks.
+
 - Selection command construction (moderate, shared painter) — the listbox
   passes existing gradient storage by reference. After capability and lock
   checks the painter copies it once into the queue-owned command. Public
@@ -244,5 +304,17 @@ and remaining uncertainty here. Hardware results are currently unverified.
   six syntax configurations and Mesa GLES2 and GLES3 shader checks passed.
   Code review confirmed that window starts already preempt before capture.
   The renderer now makes that order explicit and releases abandoned snapshots.
-  The checks above still need receiver or fault injection coverage. The host
-  tests do not drive a complete EGL window or either hardware 2D renderer.
+  The checks above still need receiver or fault injection coverage.
+
+- Renderer tests (host, Mesa) — RENDER_CHECK runs the real gEGLDC on llvmpipe
+  in an Xvfb window for both selection paths and reads back the presented
+  window. Against the code before the animation review fixes it reproduces
+  the stale OSD frame after a damage gesture and the bar vanishing on an empty
+  scene flush. They exposed that a move following a cancellation in one paint
+  composed over a before-frame with the old geometry, so the listbox now snaps
+  in that cycle, including a scroll that keeps the selection rect. OSD moves
+  always report success, so the hardware scaler is never enabled as well. They
+  wait for a current context and a complete frame instead of blanking the
+  screen or remapping a gesture drawn under the old viewport. Injected
+  eglMakeCurrent and frame copy failures reproduce both problems on the earlier
+  code. Not covered: hardware 2D renderers and driver-specific swap behaviour.

@@ -605,7 +605,8 @@ Do not add it to snapshotPixels to estimate traffic. Queue measurements include
 all commands on the rendering thread. Only gpuEventNs measures GPU time. A swap
 return does not establish physical display time. Use the [validation guide](doc/FRAMEFLOW.md)
 to compare runs. Run `tests/frameflow/run.sh` from the repository root for the
-native checks with the project development headers available.
+native checks with the project development headers available; add
+`RENDER_CHECK=1` to render through `gEGLDC` on Mesa in an Xvfb window.
 
 For a portable percentile report, run the following command on saved native
 captures or plugin JSON files. Results stay separate by file and run. Check
