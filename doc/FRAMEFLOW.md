@@ -1,0 +1,162 @@
+# Project FrameFlow — Low-latency rendering
+
+FrameFlow aims to make the cost of rendering follow visible changes and keep
+interaction responsive under sustained input. Its baseline is
+[feature/fast-scroll-selection at 382a8115ab](https://github.com/sreichholf/enigma2/tree/382a8115abbdab2688d9bb7cb9e373c7623ff40c).
+See the [EGL backend guide](../README.e2egl.md) for configuration and diagnostics.
+
+## Engineering contract
+
+Cover all existing event-driven GLES effects, selection and window transitions.
+Preserve skin and Python interfaces, animation settings, completion notifications,
+painter dependencies, resource ownership and fallback behaviour. Keep synchronous
+GLES, software, hardware 2D and builds without EGL working. Preserve each
+renderer’s existing output and avoid performance regressions.
+
+Prefer a common implementation for proven equivalent painter, region, text,
+buffer, invalidation and ownership improvements. Keep presentation, texture,
+shader, synchronization and driver decisions local to the appropriate backend.
+A shared optimization must account for clipping, rounding, stride, alignment,
+pixel format, alpha, palette, overlapping writes and delayed accelerator reads.
+Do not recycle resources before their last consumer finishes. Keep established
+synchronization and driver workarounds until tested on the affected platform.
+If equivalence is uncertain, isolate the change behind a capability or retain
+the current path.
+
+Keep changes independently reversible. Separate shared changes, diagnostics
+and GLES behaviour. Record risk, affected paths, checks and measurements with
+each change. Keep experiments opt-in until validated. Update this checklist
+and the EGL guide as work lands.
+
+## Validation by risk
+
+| Risk | Examples | Evidence to collect |
+| --- | --- | --- |
+| Low | Reserving capacity, removing redundant local calculations | Review, relevant builds and automated tests |
+| Moderate | Opcode storage, lifetimes, caching, region arithmetic | Also compare old and new results and run representative checks |
+| High | Invalidation, command merging, clipping, blending, ordering, threading | Also exercise affected GLES paths and both available 2D renderers for shared changes |
+| Hardware-specific | DMA, coherency, synchronization, physical memory | Validate on affected hardware or preserve its existing implementation |
+
+Assess impact, including the lifetime of in-flight reads, independently of diff
+size. Use **tested**, **build-checked**, **reviewed** and **unverified** to
+distinguish evidence. No universal screenshot collection or device fleet is
+required. Group device checks at meaningful change boundaries. A GLES-only
+change does not require rerunning unrelated accelerator tests.
+
+Use the two available receivers with different 2D engines as reference devices.
+Record their actual model and active accelerator when tested. Check other
+accelerators by source review and builds where possible. Record residual
+uncertainty. Exercise software rendering, EGL-disabled builds, framebuffer
+fallback in an EGL build, synchronous painting, event animations off, scene
+FBO, preserved swap with damage, unsupported capability fallback and builds
+with and without GlesTestLab.
+
+## Roadmap
+
+### 0. Baseline and compatibility
+
+- [x] Publish this roadmap and link it from the EGL guide.
+- [ ] Record device and driver identities and capture repeatable baseline runs.
+- [ ] Map backend boundaries, queue ownership and presentation dependencies.
+- [ ] Establish build checks and automated software and representative device comparisons.
+
+### 1. Observability
+
+- [ ] Measure input, invalidation, submission, queue age and depth, execution and swap timestamps.
+- [ ] Count missed deadlines, selection lag, allocations, pixels painted and copied, uploads, state changes and framebuffer switches.
+- [ ] Add asynchronous GPU timing where supported. Separate CPU submission, swap blocking, GPU time and measured display latency.
+- [x] Collect opt-in samples in preallocated storage and export after measurement. Avoid logging and waiting for queries in the hot path.
+
+### 2. Shared efficiency
+
+- [ ] Audit opcode parameters, temporary containers, copying and cache locality.
+- [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
+- [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
+
+### 3. Scheduling and pacing
+
+- [ ] Schedule event frames using monotonic time and the output refresh period where known. Retain the current fallback for unknown displays.
+- [ ] Skip missed states, combine compatible presentations, keep initial response immediate and sleep when idle.
+- [ ] Check queue fairness by elapsed time and preserve repaint barriers.
+
+### 4. Obsolete work
+
+- [ ] Merge compatible invalidations and supersede obsolete visual targets before costly preparation.
+- [ ] Separate target updates from presentation. Respect flush, paint and lifetime barriers, all logical navigation, callbacks and completion tokens.
+- [ ] Verify bounded queue age under sustained input faster than refresh.
+
+### 5. Damage and bandwidth
+
+- [ ] Track previous, current and pending damage. Retire only restored regions whose contents are valid.
+- [ ] Bound selection damage over long gestures, reduce snapshot copies and reuse storage.
+- [ ] Evaluate partial scene and window composition, redundant clears and preserved-swap cost. Fall back to full composition when needed.
+
+### 6. Resource lifetime
+
+- [ ] Audit start, retarget, frame and completion allocations. Reuse animation and scratch storage.
+- [ ] Prepare shaders, textures, attachments and vertices outside steady-state animation. Skip unchanged uploads.
+- [ ] Bound caches, handle eviction, resolution changes, context loss and resource exhaustion.
+
+### 7. GPU execution
+
+- [ ] Audit stalls, busy resources and implicit synchronization. Measure bounded rotation where contention exists.
+- [ ] Eliminate redundant binds with explicit state invalidation. Batch only dependency-safe operations.
+- [ ] Measure blending, overdraw, pass switches and attachment discard where supported. Preserve platform workarounds.
+
+### 8. Retained composition experiment
+
+- [ ] Prototype opt-in reuse of normal and selected row content and static window layers for compatible transforms.
+- [ ] Invalidate on content, geometry, font, skin or effect changes. Bound GPU memory and fall back to snapshots.
+- [ ] Promote only measured improvements without visual or compatibility regressions.
+
+## Repeatable checks
+
+### Shared smoke test
+
+Check that acceleration is active on each reference receiver. Exercise opaque
+and transparent fills, blits above and below configured acceleration thresholds,
+alpha tests and blending, text, gradients, borders, rounded corners, overlapping
+clips, navigation and scrolling. Open, close and repeatedly repaint screens,
+alternating software and accelerated operations and creating and destroying
+resources. Look for stale pixels outside damage, corruption and missing updates.
+Compare with the same backend on the baseline. Use deterministic pixel and
+command comparisons where feasible. Manual inspection suffices on receivers.
+
+### Event animation scenarios
+
+Run idle, single step, sustained repeat, reversal, hidden rows, wrap, grid and
+viewport changes. Change list content during motion, repaint background widgets,
+interrupt, supersede and cancel effects, exercise all window styles, directions
+and speeds, stack translucent windows and destroy widgets mid-animation.
+Check graphics suspension, resolution changes, recovery, cold and warm caches.
+Repeat with scene FBO and the supported preserved-surface path. Check final
+output, intermediate motion, landing rows, trails and completion delivery.
+
+### Measurements and targets
+
+For a formal comparison run at least five repetitions per configuration and
+revision under equivalent conditions. Record build, device, driver, resolution,
+refresh, skin, settings, active backend and scenario. Report P50, P95, P99 and
+maximum. Investigate changes exceeding the larger of 5% and measured run-to-run
+variability. Address known regressions even below that threshold.
+
+| Metric | Initial target |
+| --- | --- |
+| Idle animation | No unnecessary frames or wakeups |
+| Warm unchanged content | No application heap or texture storage allocations, no unchanged uploads |
+| Synchronization | No avoidable blocking GPU waits |
+| 50, 59.94 and 60 Hz | P95 work within 80% of period, P99 within one period |
+| Sustained repeats | Bounded backlog and damage independent of duration where content permits |
+| Shared changes | Equivalent output and equal or better performance |
+
+### Evidence log
+
+Record revision, change, risk, affected paths, checks, before/after metrics
+and remaining uncertainty here. Hardware results are currently unverified.
+
+- Recorder (moderate, TestLab builds only) — the producer stamps the occupied
+  gRC queue slot under its existing lock. The consumer samples after unlock
+  and retains peak depth and wait on the rendering thread. The EGL frame
+  boundary records pixels, lag and timing in GlesTestLab's reserved vector.
+  The UI serializes after capture. Tested bounded capture, dropped frames,
+  schema alignment and peak reset locally. GPU and scanout timing unverified.
