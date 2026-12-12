@@ -1,7 +1,6 @@
 from csv import writer
 from hashlib import sha256
 from json import dump, loads
-from math import ceil
 from os import getenv, getpid, listdir, makedirs, replace, uname
 from os.path import dirname, join
 from time import monotonic, process_time, strftime
@@ -16,6 +15,8 @@ from Plugins.Plugin import PluginDescriptor
 from Screens.Screen import Screen
 from Tools.Conversions import NumberScaler
 
+from .frameflow import distribution, summarize
+
 # Keep visual tests available when an older E2 lacks the diagnostic binding.
 try:
 	from enigma import gRenderTest
@@ -24,16 +25,22 @@ except ImportError:
 
 
 class RenderMeasurements:
-	VERSION = 7
+	VERSION = 9
 
 	def __init__(self, width, height):
 		self.runs = []
 		self.verdicts = {}
 		self.resultDirectory = join(config.crash.debug_path.value, "gles-testlab")
 		self.runId = f"{strftime('%Y%m%d-%H%M%S')}-{getpid()}"
-		self.metadata = {"schema": self.VERSION, "pid": getpid(), "desktop": [width, height], "runId": self.runId, "gpuTiming": "not measured", "scanoutTiming": "not measured", "intervalMeaning": "renderer completion intervals, including idle; not GPU duration", "cpuMeaning": "whole Enigma2 process including television and plugin", "visualVerdicts": self.verdicts}
+		self.metadata = {"schema": self.VERSION, "pid": getpid(), "desktop": [width, height], "runId": self.runId, "gpuTiming": "optional event composition only, see renderer.gpuTimerQuery per run", "scanoutTiming": "not measured", "intervalMeaning": "renderer completion intervals, including idle; not GPU duration", "cpuMeaning": "whole Enigma2 process including television and plugin", "visualVerdicts": self.verdicts}
 		self.metadata["platform"] = list(uname())
-		self.metadata["environment"] = {x: getenv(x) for x in ("E2EGL_AML_NATIVE_TARGET", "E2EGL_DREAMBCM_ION_TARGET", "E2EGL_DREAMBCM_ION_UPLOAD", "E2EGL_DREAMBCM_ION_VERIFY", "E2EGL_EVENT_ANIMATION", "E2EGL_FRAMEFLOW_MHZ", "E2EGL_FRAMEFLOW_DAMAGE", "E2EGL_FRAMEFLOW_RETAIN", "E2EGL_FONT_ATLAS_START")}
+		try:
+			from enigma import getGraphicsInfo
+		except ImportError:
+			pass
+		else:
+			self.metadata["graphics"] = getGraphicsInfo()
+		self.metadata["environment"] = {x: getenv(x) for x in ("E2EGL_AML_NATIVE_TARGET", "E2EGL_DREAMBCM_ION_TARGET", "E2EGL_DREAMBCM_ION_UPLOAD", "E2EGL_DREAMBCM_ION_VERIFY", "E2EGL_EVENT_ANIMATION", "E2EGL_FRAMEFLOW_MHZ", "E2EGL_FRAMEFLOW_DAMAGE", "E2EGL_FRAMEFLOW_RETAIN", "E2EGL_FRAMEFLOW_GPU", "E2EGL_FONT_ATLAS_START")}
 		self.metadata["memoryMeaning"] = "nativeBytes samples retained native backing at frame boundaries; contentBytes is a conservative reservation, not total GPU memory; peaks are maxima of these samples"
 		self.metadata["skin"] = config.skin.primary_skin.value
 		self.metadata["resultDirectory"] = self.resultDirectory
@@ -58,11 +65,6 @@ class RenderMeasurements:
 		except OSError as error:
 			values["error"] = str(error)
 		return values
-
-	@staticmethod
-	def distribution(values):
-		ordered = sorted(values)
-		return {"count": len(ordered), "p50": ordered[max(0, ceil(len(ordered) * .50) - 1)], "p95": ordered[max(0, ceil(len(ordered) * .95) - 1)], "p99": ordered[max(0, ceil(len(ordered) * .99) - 1)], "max": ordered[-1], "mean": sum(ordered) / len(ordered)} if ordered else {"count": 0}
 
 	def save(self):
 		makedirs(self.resultDirectory, exist_ok=True)
@@ -480,7 +482,7 @@ class GlesTestLabScreen(Screen):
 				series[name] = [x[index] for x in frames]
 			for widget, fixture, pattern in self.reusedWidgets:
 				self.formats.append(self.checkPaintedFixture(fixture, pattern))
-			run = {"page": self.page, "name": self.PAGES[self.page], "status": status, "seconds": after["time"] - self.before["time"], "cpuSeconds": after["cpuSeconds"] - self.before["cpuSeconds"], "before": self.before, "after": after, "memorySamples": self.memorySamples, "sourceSurfaces": self.formats, "renderer": renderer, "workload": "full screen invalidate at requested 20ms; page 6 recreates native sources; page 7 recreates and paints CPU and HW-requested surfaces including CPU verification; 8bit content cache may hit", "unsupported": ["16bit pixel alpha (RGB565 has no alpha channel)", "GPU timer query", "physical GPU memory accounting"], "timerIntervalsMs": self.measurements.distribution([(self.ticks[x] - self.ticks[x - 1]) * 1000 for x in range(1, len(self.ticks))]), "totals": {x[0]: sum(x[1]) for x in series.items() if not x[0].endswith("Us")}}
+			run = {"page": self.page, "name": self.PAGES[self.page], "status": status, "seconds": after["time"] - self.before["time"], "cpuSeconds": after["cpuSeconds"] - self.before["cpuSeconds"], "before": self.before, "after": after, "memorySamples": self.memorySamples, "sourceSurfaces": self.formats, "renderer": renderer, "workload": "full screen invalidate at requested 20ms; page 6 recreates native sources; page 7 recreates and paints CPU and HW-requested surfaces including CPU verification; 8bit content cache may hit", "unsupported": ["16bit pixel alpha (RGB565 has no alpha channel)", "physical GPU memory accounting"], "timerIntervalsMs": distribution([(self.ticks[x] - self.ticks[x - 1]) * 1000 for x in range(1, len(self.ticks))]), "totals": {x[0]: sum(x[1]) for x in series.items() if not x[0].endswith("Us")}}
 			for name in ("nativeBytes", "contentBytes", "lagPx", "queueDepth"):
 				run["totals"].pop(name, None)
 			run["peaks"] = {x: max(series.get(x, [0]) or [0]) for x in ("nativeBytes", "contentBytes")}
@@ -489,11 +491,9 @@ class GlesTestLabScreen(Screen):
 				run["workload"] = "reuse six persistent surfaces; repaint at requested 20ms; CPU padding/color validation after capture"
 			elif self.page == 9:
 				run["workload"] = "content changes every 1200ms; native 400ms crossfade; excluded fast label changes every 100ms; no Python animation frame loop or full-screen invalidation"
-			for name in ("drawUs", "swapUs", "intervalUs", "nativeWaitUs", "nativeSyncUs"):
-				run[name] = self.measurements.distribution(series.get(name, []))
-			for name in ("queueAgeUs", "queueDepth", "lateUs", "lagPx", "pressToSwapUs"):
-				mask = {"lateUs": "eventFrames", "lagPx": "selectionFrames", "pressToSwapUs": "pressToSwapUs"}.get(name)
-				run[name] = self.measurements.distribution([value for i, value in enumerate(series.get(name, [])) if not mask or series[mask][i]])
+			run.update(summarize(renderer))
+			if not renderer.get("gpuTimerQuery"):
+				run["unsupported"].append("No GPU event timing samples")
 			self.measurements.runs.append(run)
 			self.saveResults()
 			rss = NumberScaler().scale(after.get("VmRSS", 0), style="Iec", maxNumLen=3, decimals=1)

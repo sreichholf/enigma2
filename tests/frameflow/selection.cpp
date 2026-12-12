@@ -82,6 +82,7 @@ int main()
 	spec.from = eRect(0, 0, 800, 60);
 	spec.to = eRect(0, 60, 800, 60);
 	spec.press_us = 100000;
+	spec.timing = {100100, 100300, 100600};
 	spec.bar.color = gRGB(0x00010203);
 	for (unsigned int i = 0; i < 256; ++i)
 		spec.bar.gradient.emplace_back((i << 24) | 0x010203);
@@ -104,9 +105,15 @@ int main()
 		assert((c.value & 0x00ffffff) == 0x010203);
 	}
 	gSelectionAnimation animation(std::move(next));
-	animation.start(100000);
-	assert(animation.takePressSample() == 100000 && !animation.takePressSample());
+	animation.start(100700);
+	assert(animation.timing().invalidatedUs == 100100);
+	assert(animation.timing().submittedUs == 100300);
+	assert(animation.timing().dispatchedUs == 100600);
+	// Advance across a missed presentation. Only the successful retry
+	// samples this target, including when the retry is the final flip.
+	animation.advance(115000);
 	animation.advance(130000);
+	assert(animation.takePressSample() == 100000 && !animation.takePressSample());
 	assert(animation.moving().y() > 0 && animation.moving().y() < 60);
 	gSelectionSpec repeated;
 	repeated.from = animation.to();
@@ -114,8 +121,8 @@ int main()
 	repeated.key_presses = 3;
 	repeated.press_us = 135000;
 	animation.retarget(repeated, 140000);
-	assert(animation.takePressSample() == 135000);
 	assert(animation.advance(140000).reached);
+	assert(animation.takePressSample() == 135000 && !animation.takePressSample());
 	assert(animation.moving() == animation.to());
 	completeAnimation(token);
 	assert(current->done);
