@@ -48,9 +48,33 @@ bool gRenderTest::startCapture(int limit)
 	return true;
 }
 
-unsigned long long gRenderTest::submissionTime()
+bool gRenderTest::capturing()
 {
-	return captureActive.load(std::memory_order_relaxed) ? monotonicUs() : 0;
+	return captureActive.load(std::memory_order_relaxed);
+}
+
+void gRenderTest::recordGpu(unsigned long long startUs, unsigned long long ns)
+{
+	std::lock_guard<std::mutex> lock(captureMutex);
+	if (!captureActive.load() || startUs < captureStart)
+		return;
+	// Associate a delayed query with the original event, including when
+	// intervening frames had no timer. Never carry it across captures.
+	auto it = std::lower_bound(captureFrames.begin(), captureFrames.end(), startUs,
+		[](const gRenderTestFrame& frame, unsigned long long stamp) { return frame.values[gRenderTestFrame::endUs] < stamp; });
+	for (; it != captureFrames.end(); ++it) {
+		if (it->values[gRenderTestFrame::eventStartUs] == startUs) {
+			it->values[gRenderTestFrame::gpuEventNs] = ns;
+			return;
+		}
+		if (it->values[gRenderTestFrame::endUs] > startUs)
+			break;
+	}
+}
+
+unsigned long long gRenderTest::captureTime()
+{
+	return capturing() ? monotonicUs() : 0;
 }
 
 void gRenderTest::recordDequeue(unsigned long long submitted, unsigned int depth)
@@ -68,14 +92,14 @@ void gRenderTest::recordFrame(const gRenderTestFrame& frame)
 	if (!captureActive.load())
 		return;
 	std::lock_guard<std::mutex> lock(captureMutex);
-	// Exclude a frame that began before capture; values[1] includes idle time.
-	if (!captureActive.load() || frame.values[0] < frame.values[1] || frame.values[0] - frame.values[1] < captureStart)
+	// Exclude a frame that began before capture; values[gRenderTestFrame::intervalUs] includes idle time.
+	if (!captureActive.load() || frame.values[gRenderTestFrame::endUs] < frame.values[gRenderTestFrame::intervalUs] || frame.values[gRenderTestFrame::endUs] - frame.values[gRenderTestFrame::intervalUs] < captureStart)
 		return;
 	if (captureFrames.size() < captureLimit) {
 		captureFrames.push_back(frame);
 		auto& values = captureFrames.back().values;
-		values[values.size() - 2] = queue.depth;
-		values.back() = queue.age;
+		values[gRenderTestFrame::queueDepth] = queue.depth;
+		values[gRenderTestFrame::queueAgeUs] = queue.age;
 	} else
 		++captureDropped;
 }
@@ -94,9 +118,11 @@ std::string gRenderTest::stopCapture()
 		end = monotonicUs();
 	}
 	std::ostringstream result;
-	result << "{\"schema\":4,\"gpuTimerQuery\":false,\"scanoutConfirmed\":false,\"startUs\":" << start
+	const bool timed = std::any_of(frames.begin(), frames.end(), [](const auto& frame) { return frame.values[gRenderTestFrame::gpuEventNs] != 0; });
+	result << "{\"schema\":6,\"gpuTimerQuery\":" << (timed ? "true" : "false")
+		<< ",\"scanoutConfirmed\":false,\"startUs\":" << start
 		<< ",\"endUs\":" << end << ",\"dropped\":" << dropped
-		<< ",\"columns\":[\"endUs\",\"intervalUs\",\"drawUs\",\"swapUs\",\"fillUs\",\"rectUs\",\"blitUs\",\"textUs\",\"copyUs\",\"uploadBytes\",\"uploads\",\"ionUploads\",\"ionAvoidedBytes\",\"clutUploads\",\"convertedUploads\",\"fillOps\",\"gradientOps\",\"roundedOps\",\"blitOps\",\"glyphs\",\"frameCopies\",\"copyPixels\",\"rgb565Uploads\",\"dmabufImports\",\"importFailures\",\"cpuUploadBytes\",\"importedBytes\",\"nativeWrites\",\"nativeWaitUs\",\"nativeSyncUs\",\"nativeSyncFailures\",\"nativeBytes\",\"contentBlits\",\"contentBytes\",\"snapshotPixels\",\"snapshotAllocations\",\"eventFrames\",\"lateUs\",\"selectionFrames\",\"lagPx\",\"pressToSwapUs\",\"damagePixels\",\"queueDepth\",\"queueAgeUs\"],\"frames\":[";
+		<< ",\"columns\":[\"endUs\",\"intervalUs\",\"drawUs\",\"swapUs\",\"fillUs\",\"rectUs\",\"blitUs\",\"textUs\",\"copyUs\",\"uploadBytes\",\"uploads\",\"ionUploads\",\"ionAvoidedBytes\",\"clutUploads\",\"convertedUploads\",\"fillOps\",\"gradientOps\",\"roundedOps\",\"blitOps\",\"glyphs\",\"frameCopies\",\"copyPixels\",\"rgb565Uploads\",\"dmabufImports\",\"importFailures\",\"cpuUploadBytes\",\"importedBytes\",\"nativeWrites\",\"nativeWaitUs\",\"nativeSyncUs\",\"nativeSyncFailures\",\"nativeBytes\",\"contentBlits\",\"contentBytes\",\"snapshotPixels\",\"snapshotAllocations\",\"eventFrames\",\"lateUs\",\"selectionFrames\",\"lagPx\",\"pressToSwapUs\",\"damagePixels\",\"queueDepth\",\"queueAgeUs\",\"eventStartUs\",\"gpuEventNs\",\"pressUs\",\"invalidatedUs\",\"submittedUs\",\"dispatchedUs\",\"missedSlots\"],\"frames\":[";
 	bool first = true;
 	for (const auto& frame : frames) {
 		if (!first) result << ',';

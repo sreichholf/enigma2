@@ -16,6 +16,13 @@ float gAnimationEase(gAnimationEasing easing, float t);
 unsigned long long gAnimationNowUs();
 
 struct gSelectionMove {
+#ifdef ENABLE_GLES_TESTLAB
+	struct Timing {
+		unsigned long long invalidatedUs = 0;
+		unsigned long long submittedUs = 0;
+		unsigned long long dispatchedUs = 0;
+	} timing;
+#endif
 	eRect from, to;
 	// The index wrapped past the list end.
 	bool wrapped = false;
