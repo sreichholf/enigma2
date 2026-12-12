@@ -54,6 +54,7 @@ public:
 	void startSync() { m_sync = true; }
 
 #ifdef ENABLE_GLES_TESTLAB
+	const gSelectionMove::Timing& timing() const { return m_spec.timing; }
 	unsigned long long takePressSample() {
 		const auto press = m_sampled ? 0 : m_spec.press_us;
 		m_sampled = true;

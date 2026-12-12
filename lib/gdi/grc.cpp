@@ -122,7 +122,10 @@ void gRC::submit(const gOpcode &o)
 		if (free <= 0)
 			free += MAXSIZE;
 #ifdef ENABLE_GLES_TESTLAB
-		m_submitted[wp] = gRenderTest::submissionTime();
+		m_submitted[wp] = gRenderTest::captureTime();
+		if (m_submitted[wp] && o.opcode == gOpcode::startAnimation && o.parm.animationSpec &&
+			o.parm.animationSpec->kind == gAnimationKind::Selection)
+			o.parm.animationSpec->selection.timing.submittedUs = m_submitted[wp];
 #endif
 		queue[wp++] = o;
 		if (wp == MAXSIZE)

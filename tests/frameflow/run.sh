@@ -13,7 +13,7 @@ compile() {
 CPPFLAGS=${CPPFLAGS:-}
 compile -DHAVE_EGL -DENABLE_GLES_TESTLAB tests/frameflow/capture.cpp lib/gdi/grendertest.cpp -o "$build/capture"
 "$build/capture" > "$build/result.json"
-python3 tests/frameflow/check_capture.py < "$build/result.json"
+PYTHONPATH=lib/python/Plugins/Extensions/GlesTestLab python3 -B tests/frameflow/check_capture.py < "$build/result.json"
 compile tests/frameflow/region.cpp lib/gdi/region.cpp lib/gdi/erect.cpp -o "$build/region"
 "$build/region"
 compile -DHAVE_EGL -DENABLE_GLES_TESTLAB tests/frameflow/selection.cpp lib/gdi/egl/gselectiongesture.cpp \

@@ -11,6 +11,9 @@ Licensed under GPLv2.
 
 #include <lib/gui/elistbox.h>
 #include <lib/gdi/gmaindc.h>
+#ifdef ENABLE_GLES_TESTLAB
+#include <lib/gdi/grendertest.h>
+#endif
 
 #include <atomic>
 #include <lib/gui/elistboxcontent.h>
@@ -2015,6 +2018,11 @@ void eListbox::moveSelection(int dir, bool key)
 
 	updateScrollBar();
 
+#ifdef ENABLE_GLES_TESTLAB
+	// Callbacks may have replaced or cancelled the move before invalidation.
+	if (press_us && m_selection_animation == SelectionAnimation::Move && m_selection_move.press_us == press_us)
+		m_selection_move.timing.invalidatedUs = gRenderTest::captureTime();
+#endif
 	if (m_orientation == orHorizontal)
 	{
 		if (m_left != oldLeft)

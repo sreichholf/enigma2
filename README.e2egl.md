@@ -571,7 +571,7 @@ receiver, call `gRenderTest.startCapture(4096)` from the Enigma2 Python context,
 exercise a scenario, then save the JSON returned by `gRenderTest.stopCapture()`.
 Only stop a capture that you started successfully. No per-frame log is needed.
 
-Recorder schema 4 appends the following columns to the existing samples.
+Recorder schema 6 appends the following columns to the existing samples.
 
 | Column | Meaning |
 | --- | --- |
@@ -581,10 +581,27 @@ Recorder schema 4 appends the following columns to the existing samples.
 | selectionFrames, lagPx | Selection compositions and remaining distance on the largest axis in logical pixels |
 | pressToSwapUs | Latest cursor press to first renderer completion for a target, zero when unavailable |
 | damagePixels | Logical composition bounds for the event frame, full screen on the scene path |
+| eventStartUs, gpuEventNs | Monotonic event start and optional GPU composition time in nanoseconds. Zero means no sample. |
+| pressUs, invalidatedUs, submittedUs, dispatchedUs | Monotonic selection timestamps at cursor movement, before list invalidation, FIFO submission and renderer dispatch. Recorded once for each presented key target. |
+| missedSlots | Whole configured periods late at composition start. Zero when pacing is disabled. |
+
+Set `E2EGL_FRAMEFLOW_GPU=1` before startup to request GPU timing during
+TestLab captures. The renderer uses eight GL_EXT_disjoint_timer_query slots,
+polls without waiting and associates results with the original event. Missing
+support, disjoint results, a full ring and results still pending at capture
+stop can all leave gaps. No extra presentations are requested to drain queries.
 
 The existing copyPixels count includes compact captures and texture draws.
 Do not add it to snapshotPixels to estimate traffic. Queue measurements include
-all commands on the rendering thread. These are CPU measurements. A swap
+all commands on the rendering thread. Only gpuEventNs measures GPU time. A swap
 return does not establish physical display time. Use the [validation guide](doc/FRAMEFLOW.md)
 to compare runs. Run `tests/frameflow/run.sh` from the repository root for the
 native checks with the project development headers available.
+
+For a portable percentile report, run the following command on saved native
+captures or plugin JSON files. Results stay separate by file and run. Check
+the dropped count and sample counts before comparing percentiles.
+
+```sh
+python3 lib/python/Plugins/Extensions/GlesTestLab/frameflow.py baseline.json candidate.json
+```

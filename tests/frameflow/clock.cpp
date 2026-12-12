@@ -20,6 +20,8 @@ int main()
 	assert(clock.configuredPeriod("60000") == 16667);
 	clock.start(20000);
 	assert(clock.paced());
+	assert(clock.missedSlots(19999) == 0);
+	assert(clock.missedSlots(40000) == 2);
 	const auto due = clock.next(80000, 80000, 16000);
 	for (unsigned int now = 81000; now < 100000; now += 1000)
 		assert(clock.defer(due, now));
@@ -28,5 +30,6 @@ int main()
 	assert(clock.next(100000, 100700, 16000) == 120000);
 	assert(clock.next(100000, 169000, 16000) == 189000);
 	clock.start(0);
+	assert(!clock.missedSlots(80000));
 	assert(!clock.paced());
 }

@@ -1242,6 +1242,11 @@ bool gEGLDC::initEGL() {
 
 	const char* egl_extensions = eglQueryString(m_egl_display, EGL_EXTENSIONS);
 	const char* gl_extensions = (const char*)glGetString(GL_EXTENSIONS);
+#ifdef ENABLE_GLES_TESTLAB
+	const char* gpuTiming = getenv("E2EGL_FRAMEFLOW_GPU");
+	if (gpuTiming && !strcmp(gpuTiming, "1") && hasExtension(gl_extensions, "GL_EXT_disjoint_timer_query"))
+		m_gpuTimer.init();
+#endif
 #if defined(DREAMNEXTGEN) || defined(HAVE_VUPLUS_EGL) || defined(HAVE_VUPLUS_MIPSEL_EGL) || defined(HAVE_NXPL_EGL) || defined(HAVE_V3DPLATFORM_EGL) || defined(HAVE_AMLOGIC_FBDEV) || defined(HAVE_HISILICON_EGL) || defined(HAVE_DREAMBCM_EGL)
 	const bool bgra_upload = false;
 #else
@@ -1425,7 +1430,7 @@ void gEGLDC::addTextureUploadStats() {
 	m_frame_stats.texture_upload_bytes += upload_stats.bytes;
 }
 
-void gEGLDC::logAndResetFrameStats() {
+void gEGLDC::logAndResetFrameStats([[maybe_unused]] gSelectionAnimation* selection) {
 	const unsigned long long now_us = e2eglNowUs();
 	addTextureUploadStats();
 
@@ -1464,6 +1469,10 @@ void gEGLDC::logAndResetFrameStats() {
 	}
 
 #ifdef ENABLE_GLES_TESTLAB
+	// Only a successful presentation consumes the target's sample. Keep the
+	// press and its stage timestamps together across retries and retargets.
+	const auto pressUs = selection ? selection->takePressSample() : 0;
+	const auto timing = pressUs ? selection->timing() : gSelectionMove::Timing{};
 	gRenderTest::recordFrame({{{now_us, frame_us, m_frame_stats.draw_us, m_frame_stats.swap_us,
 		m_frame_stats.fill_us, m_frame_stats.rect_us, m_frame_stats.blit_us, m_frame_stats.text_us,
 		m_frame_stats.copy_us, m_frame_stats.texture_upload_bytes, m_frame_stats.texture_uploads,
@@ -1477,8 +1486,16 @@ void gEGLDC::logAndResetFrameStats() {
 		m_frame_stats.contentBlits, gContentTransition::liveBytes.load(),
 		m_frame_stats.snapshotPixels, m_frame_stats.snapshotAllocations, m_frame_stats.eventFrames,
 		m_frame_stats.lateUs, m_frame_stats.selectionFrames, m_frame_stats.lagPx,
-		m_frame_stats.pressUs && now_us >= m_frame_stats.pressUs ? now_us - m_frame_stats.pressUs : 0,
-		m_frame_stats.damagePixels}}});
+		pressUs && now_us >= pressUs ? now_us - pressUs : 0,
+		m_frame_stats.damagePixels, 0, 0, m_frame_stats.eventStartUs, 0, pressUs,
+		timing.invalidatedUs, timing.submittedUs,
+		timing.dispatchedUs, m_frame_stats.missedSlots}}});
+	// A non-render-thread flip can already have released its context.
+	if (m_gpuTimer.hasPending() && eglGetCurrentContext() == m_egl_context && m_egl_context != EGL_NO_CONTEXT) {
+		const auto gpu = m_gpuTimer.poll();
+		if (gpu.startUs)
+			gRenderTest::recordGpu(gpu.startUs, gpu.ns);
+	}
 #endif
 	resetFrameStats(now_us);
 }
@@ -3547,6 +3564,10 @@ bool gEGLDC::runPendingWindowAnimation() {
 
 bool gEGLDC::queueSelectionTransition(gAnimationSpec& spec) {
 	gAnimationSelectionSpec& info = spec.selection;
+#ifdef ENABLE_GLES_TESTLAB
+	if (info.timing.submittedUs)
+		info.timing.dispatchedUs = e2eglNowUs();
+#endif
 	if (info.cancel) {
 		// Only the sender's pending spec is dropped; a running gesture is ended
 		// only when it belongs to the sender, so another list's viewport move
@@ -4088,8 +4109,10 @@ void gEGLDC::finishEventAnimation(bool present)
 	if (animation.compact)
 		deleteCompactTextures();
 	finishSceneFramebufferAnimation();
+	// A failed landing swap can make this the target's first presentation.
+	// The local effect keeps the selection alive through the flip.
 	if (present)
-		flip();
+		flipFrame(animation.selection);
 	const unsigned long long elapsed_us = e2eglNowUs() - animation.started;
 	if (e2eglTraceGlEnabled())
 		eDebug("[e2egl:event-animation] end selection=%d frames=%d elapsed_us=%llu interrupted=%d queued_opcodes=%d queued_draws=%d first_seen_us=%llu",
@@ -4181,15 +4204,17 @@ void gEGLDC::renderAnimationFrame()
 	// gesture's damage; only that area is composed.
 	const bool damage_frame = !animation.scene && animation.selection;
 #ifdef ENABLE_GLES_TESTLAB
+	m_frame_stats.eventStartUs = started;
 	++m_frame_stats.eventFrames;
 	m_frame_stats.lateUs = started > deadline ? started - deadline : 0;
+	m_frame_stats.missedSlots = animation.clock.missedSlots(m_frame_stats.lateUs);
 	m_frame_stats.damagePixels = rectPixels(damage_frame ? m_selection.damage() : fullFrame);
 	if (animation.selection) {
 		++m_frame_stats.selectionFrames;
 		m_frame_stats.lagPx = gSelectionAnimation::distance(animation.selection->moving(), animation.selection->to());
-		// Record only the first presentation for a new target.
-		m_frame_stats.pressUs = animation.selection->takePressSample();
 	}
+	if (gRenderTest::capturing())
+		m_gpuTimer.begin(started);
 #endif
 	if (damage_frame) {
 		bindWindowFramebuffer();
@@ -4216,9 +4241,12 @@ void gEGLDC::renderAnimationFrame()
 	if (damage_frame)
 		glDisable(GL_SCISSOR_TEST);
 	glDisable(GL_BLEND);
+#ifdef ENABLE_GLES_TESTLAB
+	m_gpuTimer.end();
+#endif
 	m_frame_stats.draw_us += e2eglNowUs() - started;
 	if (damage_frame ? swapWindowFramebuffer() : presentAnimationFrame()) {
-		logAndResetFrameStats();
+		logAndResetFrameStats(animation.selection);
 		if (damage_frame && animation.retireDamage)
 			m_selection.retireDamage(animation.selection->moving(), animation.selection->to());
 	}
@@ -5067,6 +5095,9 @@ bool gEGLDC::releaseGraphics(bool releaseClient)
 		m_font_atlas.release();
 		if (releaseClient) {
 			// The EGL client is terminated below, so release every GL object first.
+#ifdef ENABLE_GLES_TESTLAB
+			m_gpuTimer.release(true);
+#endif
 			m_texture_manager.releaseNativeTargets();
 			m_basic_shader.release();
 			m_advanced_shader.release();
@@ -5489,6 +5520,9 @@ void gEGLDC::cleanupEGL() {
 	// Release every shader here, including partially initialized ones.
 	const bool contextCurrent = m_egl_display != EGL_NO_DISPLAY && m_egl_context != EGL_NO_CONTEXT &&
 		m_egl_surface != EGL_NO_SURFACE && eglMakeCurrent(m_egl_display, m_egl_surface, m_egl_surface, m_egl_context);
+#ifdef ENABLE_GLES_TESTLAB
+	m_gpuTimer.release(contextCurrent);
+#endif
 	m_basic_shader.release(contextCurrent);
 	m_advanced_shader.release(contextCurrent);
 	m_texture_shader.release(contextCurrent);
@@ -5909,6 +5943,10 @@ void gEGLDC::refresh() {
 }
 
 void gEGLDC::flip() {
+	flipFrame(nullptr);
+}
+
+void gEGLDC::flipFrame(gSelectionAnimation* selection) {
 	std::lock_guard<std::recursive_mutex> lock(m_egl_mutex);
 
 	if (isInitialized() && m_egl_display != EGL_NO_DISPLAY && m_egl_surface != EGL_NO_SURFACE) {
@@ -5936,7 +5974,7 @@ void gEGLDC::flip() {
 				bindSceneFramebuffer();
 			if (!already_current)
 				releaseCurrent();
-			logAndResetFrameStats();
+			logAndResetFrameStats(selection);
 			m_frame_restore_pending = !scene_presented && !m_preserved_swap && m_last_frame_valid;
 		}
 		if (!already_current && !swapped)

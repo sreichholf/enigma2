@@ -17,6 +17,13 @@ unsigned long long gAnimationNowUs();
 
 // One listbox focus move, as the listbox reports it and the renderer animates it.
 struct gSelectionMove {
+#ifdef ENABLE_GLES_TESTLAB
+	struct Timing {
+		unsigned long long invalidatedUs = 0;
+		unsigned long long submittedUs = 0;
+		unsigned long long dispatchedUs = 0;
+	} timing;
+#endif
 	eRect from, to;
 	// The selection index wrapped past the list end in the key's direction.
 	bool wrapped = false;

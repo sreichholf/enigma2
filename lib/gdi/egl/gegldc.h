@@ -17,6 +17,9 @@
 #include <lib/gdi/egl/gselectionanimation.h>
 #include <lib/gdi/egl/gselectiongesture.h>
 #include <lib/gdi/egl/geventframeclock.h>
+#ifdef ENABLE_GLES_TESTLAB
+#include <lib/gdi/egl/geventgputimer.h>
+#endif
 #include <lib/gdi/gfont_atlas.h>
 #include <lib/gdi/gmaindc.h>
 #ifdef DREAMNEXTGEN
@@ -180,6 +183,9 @@ private:
 	bool m_capture_thread_started;
 	std::atomic<bool> m_capture_thread_stop;
 
+#ifdef ENABLE_GLES_TESTLAB
+	gEventGpuTimer m_gpuTimer;
+#endif
 	struct FrameStats {
 		unsigned int fill_ops = 0;
 		unsigned int fill_rects = 0;
@@ -217,11 +223,12 @@ private:
 #ifdef ENABLE_GLES_TESTLAB
 		unsigned long long snapshotPixels = 0;
 		unsigned int snapshotAllocations = 0;
+		unsigned long long eventStartUs = 0;
 		unsigned long long eventFrames = 0;
 		unsigned long long lateUs = 0;
 		unsigned long long selectionFrames = 0;
 		unsigned long long lagPx = 0;
-		unsigned long long pressUs = 0;
+		unsigned long long missedSlots = 0;
 		unsigned long long damagePixels = 0;
 		unsigned int ionUploads = 0;
 		unsigned long long ionAvoidedBytes = 0;
@@ -410,7 +417,8 @@ private:
 	int scaleSurfaceCeilY(int value) const;
 	void resetFrameStats(unsigned long long now_us = 0);
 	void addTextureUploadStats();
-	void logAndResetFrameStats();
+	void logAndResetFrameStats(gSelectionAnimation* selection = nullptr);
+	void flipFrame(gSelectionAnimation* selection);
 
 	bool isHardwareAccelerated() const override { return true; }
 	bool supportsShowHideAnimations() const override { return true; }

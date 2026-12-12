@@ -62,9 +62,10 @@ with and without GlesTestLab.
 
 ### 1. Observability
 
-- [ ] Measure input, invalidation, submission, queue age and depth, execution and swap timestamps.
-- [ ] Count missed deadlines, selection lag, allocations, pixels painted and copied, uploads, state changes and framebuffer switches.
-- [ ] Add asynchronous GPU timing where supported. Separate CPU submission, swap blocking, GPU time and measured display latency.
+- [x] Record selection press, invalidation, submission, queue age and depth, dispatch, composition and swap completion timestamps in TestLab.
+- [x] Count missed paced slots, selection lag, snapshot allocations, logical damage, snapshot pixels and texture uploads.
+- [ ] Profile remaining heap allocations, GL state changes and framebuffer switches.
+- [x] Add asynchronous GPU timing where supported. Separate CPU submission, swap blocking, GPU time and measured display latency.
 - [x] Collect opt-in samples in preallocated storage and export after measurement. Avoid logging and waiting for queries in the hot path.
 
 ### 2. Shared efficiency
@@ -199,6 +200,11 @@ and remaining uncertainty here. Hardware results are currently unverified.
   previous/current textures and shader reinitialization. Pixel checks passed
   locally. This does not measure receiver GPU performance.
 
+- GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
+  with a bounded query ring. Tested extension dispatch on llvmpipe for both
+  shader paths, and delayed result attribution in the recorder. Unavailable
+  samples remain missing. Physical receiver support and scanout are unverified.
+
 - Retained row snapshots (high, opt-in unscaled preserved swaps) — the
   existing two textures alternate. After seeding both, refresh the spare from
   the union of stale rows and current writes. Drop reuse on unknown writes,
@@ -212,3 +218,10 @@ and remaining uncertainty here. Hardware results are currently unverified.
   checks the painter copies it once into the queue-owned command. Public
   submission and completion semantics are unchanged. Checked with and without
   EGL and ran the host suite. Target allocation profiles remain pending.
+
+- Selection latency (moderate, TestLab only) — the latest press carries the
+  listbox invalidation timestamp through the queue to the first composed
+  target. Stage deltas separate callbacks, painter work, queue wait, renderer
+  preparation and composition through swap. Tested timing field propagation
+  and missed-slot arithmetic. These timestamps start at listbox navigation
+  and exclude input driver delays and physical scanout.
