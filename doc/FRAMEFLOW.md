@@ -310,7 +310,8 @@ Ranked by expected gain against risk:
    the parameters of every opcode: 2 per fill, 2 to 3 per clip. The harness
    mirrors this. Belongs to the opcode storage audit.
 
-Content paints, eight list rows each, on `perf/shader-uniforms`:
+Content paints, eight list rows each, on `perf/shader-uniforms`. Arrows show
+the one-pass corner commit:
 
 | Path, unit | GL calls | Redundant | Draws | Queries and glGetError | Renderer allocations |
 | --- | --- | --- | --- | --- | --- |
