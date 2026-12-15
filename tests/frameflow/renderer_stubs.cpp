@@ -52,6 +52,8 @@ fbClass* fbClass::getInstance() { return nullptr; }
 void fbClass::getMode(int&, int&, int&) { UNREACHABLE("fbClass::getMode"); }
 fbClass::~fbClass() {}
 
+// FRAMEFLOW_TEXT links the real text layout from font.cpp.
+#ifndef FRAMEFLOW_TEXT
 fontRenderClass* fontRenderClass::getInstance() { return nullptr; }
 float fontRenderClass::getLineHeight(const gFont&) { return 0; }
 
@@ -63,6 +65,7 @@ void eTextPara::setFont(const gFont*, int) { UNREACHABLE("eTextPara::setFont"); 
 void eTextPara::realign(int, int, int) { UNREACHABLE("eTextPara::realign"); }
 void eTextPara::calc_bbox() { UNREACHABLE("eTextPara::calc_bbox"); }
 std::vector<eRect> eTextPara::getSelectionBoxes(int, int) const { UNREACHABLE("eTextPara::getSelectionBoxes"); }
+#endif
 
 gAccel* gAccel::instance = nullptr;
 bool gAccel::hasAlphaBlendingSupport() { return false; }

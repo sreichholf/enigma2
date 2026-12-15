@@ -3,9 +3,15 @@
 // window with XGetImage. Built twice by run.sh: once on the preserved-swap
 // damage path and once (HAVE_LIBSDL) on the scene-framebuffer path.
 #include <lib/gdi/egl/gegldc.h>
+#ifdef FRAMEFLOW_TEXT
+#include <lib/gdi/font.h>
+#endif
 #include <lib/gdi/egl/inative_window_provider.h>
+// X11 declares a Font type that clashes with enigma2's.
+#define Font XFont
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#undef Font
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -280,6 +286,52 @@ public:
 		exec(gOpcode::fill, [&](gOpcode& o) { o.parm.fill = new gOpcode::para::pfillRect{rect}; });
 	}
 	void flush() { exec(gOpcode::flush); }
+	// Widget content, issued as gPainter does.
+	void background(unsigned int colour)
+	{
+		exec(gOpcode::setBackgroundColorRGB, [&](gOpcode& o) { o.parm.setColorRGB = new gOpcode::para::psetColorRGB{rgb(colour)}; });
+	}
+	void radius(int radius)
+	{
+		exec(gOpcode::setRadius, [&](gOpcode& o) { o.parm.radius = new gOpcode::para::pradius{radius, 15}; });
+	}
+	// A skinned background: rounded, optionally with a vertical gradient and a border.
+	void rectangle(const eRect& rect, unsigned int colour, int corner, std::vector<gRGB> gradient = {}, int border = 0)
+	{
+		radius(corner);
+		if (!gradient.empty())
+			exec(gOpcode::setGradient, [&](gOpcode& o) { o.parm.gradient = new gOpcode::para::pgradient{gradient, 1, false, 0}; });
+		if (border)
+			exec(gOpcode::setBorder, [&](gOpcode& o) { o.parm.border = new gOpcode::para::pborder{rgb(0xffffff), border}; });
+		background(colour);
+		exec(gOpcode::rectangle, [&](gOpcode& o) { o.parm.rectangle = new gOpcode::para::prectangle{rect, true}; });
+	}
+	void blit(gPixmap* pixmap, const eRect& position, int flags, int corner = 0)
+	{
+		if (corner)
+			radius(corner);
+		exec(gOpcode::blit, [&](gOpcode& o) {
+			pixmap->AddRef();
+			o.parm.blit = new gOpcode::para::pblit{pixmap, flags, position, eRect()};
+		});
+	}
+#ifdef FRAMEFLOW_TEXT
+	void font(gFont* font)
+	{
+		exec(gOpcode::setFont, [&](gOpcode& o) {
+			font->AddRef();
+			o.parm.setFont = new gOpcode::para::psetFont{font};
+		});
+	}
+	void text(const eRect& area, const char* string, unsigned int colour)
+	{
+		exec(gOpcode::setForegroundColorRGB, [&](gOpcode& o) { o.parm.setColorRGB = new gOpcode::para::psetColorRGB{rgb(colour)}; });
+		exec(gOpcode::renderText, [&](gOpcode& o) {
+			o.parm.renderText = new gOpcode::para::prenderText{area, strdup(string), gPainter::RT_HALIGN_LEFT | gPainter::RT_VALIGN_CENTER,
+				0, gRGB(), -1, 0, nullptr, -1};
+		});
+	}
+#endif
 
 	// The list repaints its rows, with the static bar on the selected one.
 	void paintList(int selected)
@@ -379,6 +431,111 @@ Span barSpan(const Screen& screen)
 }
 // The static bar of a painted row, inset by 4 pixels.
 Span staticBar(int index) { return {row(index).top() + 4, row(index).bottom() - 5}; }
+
+// Row content: a rounded skinned background, a 32-bit icon and a title, as
+// a skinned list or menu paints it. The pixmaps live as long as skin images.
+const unsigned int ICON = 0x00c000;
+const unsigned int TEXT = 0xffffff;
+struct Content {
+	ePtr<gPixmap> icon, picture;
+#ifdef FRAMEFLOW_TEXT
+	ePtr<gFont> font;
+#endif
+	Content()
+	{
+		icon = new gPixmap(eSize(40, 40), 32);
+		picture = new gPixmap(eSize(160, 90), 32);
+		fillPixmap(*icon, 0xff000000 | ICON, true);
+		fillPixmap(*picture, 0xff808000, false);
+#ifdef FRAMEFLOW_TEXT
+		if (fontRenderClass::getInstance())
+			font = new gFont("Regular", 28);
+#endif
+	}
+	// Opaque inside, transparent 4-pixel frame for the alpha blend.
+	static void fillPixmap(gPixmap& pixmap, unsigned int argb, bool frame)
+	{
+		gUnmanagedSurface& surface = *pixmap.surface;
+		surface.transparent = frame;
+		for (int y = 0; y < surface.y; ++y)
+			for (int x = 0; x < surface.x; ++x) {
+				const bool edge = frame && (x < 4 || y < 4 || x >= surface.x - 4 || y >= surface.y - 4);
+				((unsigned int*)((unsigned char*)surface.data + y * surface.stride))[x] = edge ? 0 : argb;
+			}
+	}
+};
+Content* s_content;
+eRect iconRect(int index) { return eRect(row(index).x() + 10, row(index).y() + 10, 40, 40); }
+eRect titleRect(int index) { return eRect(row(index).x() + 60, row(index).y() + 6, row(index).width() - 70, row(index).height() - 12); }
+const eRect PICTURE(STATUS.x() + 20, STATUS.y() + 20, 240, 135);
+
+const char* const TITLES[] = {"Das Erste HD", "ZDF HD", "3sat HD", "arte HD", "ProSieben", "Sat.1", "kabel eins", "Phoenix HD"};
+
+void paintRoundedList(Renderer& r, int selected)
+{
+	r.clip(LIST);
+	r.fill(LIST, BACKGROUND);
+	for (int i = 0; i < LIST.height() / ROW_HEIGHT; ++i) {
+		const eRect area(row(i).x() + 4, row(i).y() + 4, row(i).width() - 8, row(i).height() - 8);
+		if (i == selected)
+			r.rectangle(area, BAR, 12, {rgb(BAR), rgb(0x800000)}, 2);
+		else
+			r.rectangle(area, ROW, 12);
+	}
+}
+
+void paintIconList(Renderer& r, int selected)
+{
+	r.paintList(selected);
+	for (int i = 0; i < LIST.height() / ROW_HEIGHT; ++i)
+		r.blit(s_content->icon, iconRect(i), gPixmap::blitAlphaBlend);
+	r.clip(STATUS);
+	r.blit(s_content->picture, PICTURE, gPixmap::blitScale, 8);
+}
+
+#ifdef FRAMEFLOW_TEXT
+bool textReady() { return s_content->font; }
+void paintTextList(Renderer& r, int selected)
+{
+	r.paintList(selected);
+	r.font(s_content->font);
+	for (int i = 0; i < LIST.height() / ROW_HEIGHT; ++i)
+		r.text(titleRect(i), TITLES[i], TEXT);
+}
+#endif
+
+void testContentPaint(Renderer& r)
+{
+	r.paintScreen(0);
+	paintRoundedList(r, 0);
+	r.flush();
+	Screen screen = r.screen();
+	CHECK(screen.at(row(1).center().x(), row(1).center().y()) == ROW);
+	// Corners are cut: the list background shows through.
+	CHECK(screen.at(row(1).x() + 5, row(1).y() + 5) != ROW);
+	CHECK(screen.at(row(0).center().x(), row(0).y() + 4) == 0xffffff);
+	paintIconList(r, 0);
+	r.flush();
+	screen = r.screen();
+	CHECK(screen.at(iconRect(1).center().x(), iconRect(1).center().y()) == ICON);
+	CHECK(screen.at(iconRect(1).x() + 1, iconRect(1).y() + 1) == ROW);
+	CHECK(screen.at(PICTURE.center().x(), PICTURE.center().y()) == 0x808000);
+	CHECK(screen.at(PICTURE.right() - 2, PICTURE.center().y()) == 0x808000);
+#ifdef FRAMEFLOW_TEXT
+	CHECK(textReady());
+	if (!textReady())
+		return;
+	paintTextList(r, 0);
+	r.flush();
+	screen = r.screen();
+	int lit = 0;
+	const eRect title = titleRect(1);
+	for (int y = title.top(); y < title.bottom(); ++y)
+		for (int x = title.left(); x < title.right(); ++x)
+			lit += screen.at(x, y) == TEXT;
+	CHECK(lit > 100);
+#endif
+}
 
 void testStaticPaint(Renderer& r)
 {
@@ -848,6 +1005,12 @@ void profileScenarios(Renderer& r)
 	scenario("idle-wakeup", 5, 50, [&](auto&& m) { m([&] { r.frameAt(s_now_us + 16000); }); });
 	scenario("static-full-repaint", 5, 50, [&](auto&& m) { m([&] { r.paintScreen(0); r.flush(); }); });
 	scenario("static-list-repaint", 5, 50, [&](auto&& m) { m([&] { r.paintList(0); r.flush(); }); });
+	scenario("rounded-list-repaint", 5, 50, [&](auto&& m) { m([&] { paintRoundedList(r, 0); r.flush(); }); });
+	scenario("blit-list-repaint", 5, 50, [&](auto&& m) { m([&] { paintIconList(r, 0); r.flush(); }); });
+#ifdef FRAMEFLOW_TEXT
+	if (textReady())
+		scenario("text-list-repaint", 5, 50, [&](auto&& m) { m([&] { paintTextList(r, 0); r.flush(); }); });
+#endif
 	// One gesture over three rows, down and back; every animation frame.
 	int at = 0;
 	scenario("glide-frame", 4, 12, [&](auto&& m) {
@@ -949,6 +1112,13 @@ int main(int argc, char** argv)
 		return 1;
 	}
 	alarm(0);
+#ifdef FRAMEFLOW_TEXT
+	// Fonts from the checkout; the renderer test only needs one face.
+	new fontRenderClass;
+	fontRenderClass::getInstance()->AddFont("data/fonts/LiberationSans-Regular.ttf", "Regular", 100);
+#endif
+	Content content;
+	s_content = &content;
 	std::printf("renderer path: %s\n", expectScene ? "scene framebuffer" : "preserved-swap damage");
 #ifdef FRAMEFLOW_PROFILE
 	if (argc > 2 && std::string(argv[1]) == "--profile")
@@ -958,6 +1128,7 @@ int main(int argc, char** argv)
 	(void)argv;
 #endif
 	run("static paint is presented", r, testStaticPaint);
+	run("rounded rectangles, blits and text are presented", r, testContentPaint);
 	run("selection glides to its target", r, testGlide);
 	run("empty flush keeps the moving bar", r, testEmptyFlush);
 	run("key repeat retargets the moving bar", r, testRetarget);
