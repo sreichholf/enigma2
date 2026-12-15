@@ -18,6 +18,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Shader uniform cache, scene framebuffer queries, vertex array objects | Branch [perf/shader-uniforms](https://github.com/sreichholf/enigma2/tree/perf/shader-uniforms), PR pending (after perf/shader-state) |
 | Rounded rectangle corners in one pass | FrameFlow commit, to split into a PR |
 | Scene framebuffer state across paint opcodes | FrameFlow commit, to split into a PR |
+| Paint clip region reuse and shared `setClip` | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -145,7 +146,7 @@ return to legacy cadence and full listbox captures.
 ### 2. Shared efficiency
 
 - [ ] Audit opcode parameters, temporary containers, copying and cache locality.
-- [ ] Intersect each fill, rectangle and blit with the clip once and reuse a scratch region (2 allocations per draw, 1 per clip).
+- [x] Reuse the GLES fill, rectangle and blit clip for overlap checks and drawing. Reuse the current region in shared `setClip`.
 - [ ] Reduce text layout allocations: 7 per `renderText`, including a new `Font` object and 3 clip regions.
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
@@ -298,11 +299,10 @@ Ranked by expected gain against risk:
 4. Fixed-function state (every frame, moderate risk) — about 9 to 18
    redundant `glDisable(GL_BLEND)`, `glActiveTexture`, `glUseProgram` and
    `glBindBuffer` per frame. A state cache must cover every call site.
-5. Fill clipping (all paints, shared, moderate risk) — gEGLDC intersects
-   each fill with the clip twice, once for the text batch overlap test
-   (`exec`) and once to draw (`executeFill`), and each result allocates a
-   one-rectangle region. `setClip` allocates once more. A reused scratch region
-   with an in-place `gRegion &= eRect` makes these allocation-free.
+5. Done. Paint clipping (GLES paints and shared `setClip`, moderate risk) —
+   fill, rectangle and blit used separate clip regions for batch overlap
+   checks and drawing. FrameFlow reuses one scratch region for both.
+   The shared `setClip` handler intersects directly into the current region.
 6. Opcode parameters (all backends, larger design) — gPainter allocates
    the parameters of every opcode: 2 per fill, 2 to 3 per clip. The harness
    mirrors this. Belongs to the opcode storage audit.
@@ -327,8 +327,7 @@ the one-pass corner commit:
    `glBlendFuncSeparate` calls per paint remain.
 8. Blits (icons and pictures, low to moderate risk) — 2 `glTexParameteri`
    per blit set unchanged filtering, plus redundant texture binds, active
-   texture and blend function. Each blit allocates two one-rectangle regions,
-   in `exec` and `executeBlit`, as fills do.
+   texture and blend function. Blits now reuse the paint clip (item 5).
 9. Text (all lists and labels, moderate risk) — the GL side is already
    batched: 2 draws for eight strings. The cost is layout: 7 allocations per
    `renderText`, about 1 KB: the paragraph, a new `Font` from `getFont()`,
@@ -359,6 +358,30 @@ queries. Calls to `glGetError` fell from 14 to 2 for the solid list and from
 27 to 7 for the text list. Draw and renderer allocation counts stayed the
 same. All nine preserved scenarios had the same call counts. Idle wakeups
 still made zero GL calls and allocated nothing in the renderer.
+
+#### Paint clip region reuse
+
+The renderer keeps a scratch clip across fills, rectangles and blits.
+Shared `setClip` reuses the current region's storage. Counts below cover
+renderer allocations per warm unit on Mesa llvmpipe with Xvfb, from
+`abeffc78d2` to `8628ccde6b`. Both presentation paths gave the same
+allocation counts.
+
+| Unit | Renderer allocations before | After |
+| --- | ---: | ---: |
+| Full repaint | 24 | 0 |
+| List repaint | 19 | 0 |
+| Rounded list repaint | 19 | 0 |
+| Icon list repaint | 38 | 0 |
+| Text list repaint | 75 | 56 |
+| Repeat paint cycle | 19 | 0 |
+
+The 56 remaining text list allocations are seven per label, across eight
+labels. Idle wakeups and animation frames make zero renderer allocations.
+GL/EGL call counts matched the baseline in all 19 scenarios. The profile
+uses warm single-rectangle clips. The multi-band
+intersection can still allocate a temporary region for the clipping
+rectangle.
 
 ### Evidence log
 
@@ -459,6 +482,20 @@ and remaining uncertainty here. Hardware results are currently unverified.
   The scene test also produced identical pixels with `GL_INVALID_ENUM`
   pending before the first icon upload. Receiver behavior and timing remain
   unverified.
+
+- Paint clip region reuse (moderate, GLES paints and shared `setClip`;
+  `8628ccde6b`) — reuse the clipped rectangles for batch overlap tests and
+  drawing. Preserve the individual blit rectangles so scaled source
+  coordinates are rounded as before. Checked empty, invalid, single and
+  multi-rectangle regions against the general intersection, including
+  using the input as the destination. The warmed region test completed
+  20,000 intersections with zero allocations. The six build configurations,
+  both GLES shader variants and all 26 renderer cases passed. The baseline
+  and optimized renderers produced byte-identical RGB readbacks for 45
+  preserved and 44 scene frames, including a scaled blit across two bands
+  with an explicit clip and an offset. Receiver timing and rendering remain
+  unverified. In the frame trace, `blit_us` now starts after clip preparation
+  and batch overlap checks.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
