@@ -207,6 +207,7 @@ gTextureShader::~gTextureShader() = default;
 
 void gTextureShader::release(bool contextCurrent)
 {
+    m_vertex_array.release(contextCurrent);
     if (contextCurrent && m_vbo)
         glDeleteBuffers(1, &m_vbo);
     if (contextCurrent && m_program_id)
@@ -299,8 +300,9 @@ bool gTextureShader::init()
     // 6 vertices × 4 floats (x, y, u, v)
     glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6 * 4, nullptr, GL_DYNAMIC_DRAW);
     
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
-    glEnableVertexAttribArray(0);
+    // Attributes are set per draw, or recorded once in the vertex array. Never
+    // set them here: another shader's vertex array may be bound.
+    m_vertex_array.create([this] { setAttributes(); });
     
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -363,16 +365,25 @@ void gTextureShader::bind()
     glUseProgram(m_program_id);
 }
 
-void gTextureShader::bindVAO()
+void gTextureShader::setAttributes()
 {
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
 }
 
+void gTextureShader::bindVAO()
+{
+    if (m_vertex_array.bind())
+        glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+    else
+        setAttributes();
+}
+
 void gTextureShader::unbindVAO()
 {
-    glDisableVertexAttribArray(0);
+    if (!m_vertex_array.active())
+        glDisableVertexAttribArray(0);
 }
 
 void gTextureShader::setResolution(float width, float height)

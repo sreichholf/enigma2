@@ -7,6 +7,7 @@
 #include <GLES2/gl2ext.h>
 #endif
 #include <lib/gdi/egl/shader/guniform_cache.h>
+#include <lib/gdi/egl/shader/gvertex_array.h>
 
 class gTextureShader {
 public:
@@ -32,6 +33,8 @@ private:
 	GLuint m_program_id;
 	GLuint m_vbo;
 	gUniformCache m_uniforms;
+	gVertexArray m_vertex_array;
+	void setAttributes();
 
 	GLint m_projection_location;
 	GLint m_texture_location;

@@ -93,6 +93,7 @@ void gTextShader::release(bool contextCurrent)
 	m_program_id = 0;
 	m_vbo_capacity_bytes = 0;
 	m_uniforms.reset();
+	m_vertex_array.release(contextCurrent);
 }
 
 GLuint gTextShader::compileShader(GLenum type, const char *source)
@@ -187,13 +188,9 @@ bool gTextShader::init()
         return false;
     }
 
-    // Attribute 0: pos_uv (4 floats)
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, floats_per_vertex * sizeof(float), (void*)0);
-    glEnableVertexAttribArray(0);
-
-    // Attribute 1: color (4 floats)
-    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, floats_per_vertex * sizeof(float), (void*)(4 * sizeof(float)));
-    glEnableVertexAttribArray(1);
+    // Attributes are set per draw, or recorded once in the vertex array. Never
+    // set them here: another shader's vertex array may be bound.
+    m_vertex_array.create([this] { setAttributes(); });
     
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     if (checkError("initialise text attributes") != GL_NO_ERROR) {
@@ -208,7 +205,7 @@ void gTextShader::bind()
     glUseProgram(m_program_id);
 }
 
-void gTextShader::bindVAO()
+void gTextShader::setAttributes()
 {
     int floats_per_vertex = 8;
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
@@ -218,8 +215,18 @@ void gTextShader::bindVAO()
     glEnableVertexAttribArray(1);
 }
 
+void gTextShader::bindVAO()
+{
+    if (m_vertex_array.bind())
+        glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+    else
+        setAttributes();
+}
+
 void gTextShader::unbindVAO()
 {
+    if (m_vertex_array.active())
+        return;
     glDisableVertexAttribArray(0);
     glDisableVertexAttribArray(1);
 }
@@ -268,6 +275,8 @@ bool gTextShader::uploadVertices(const float* vertices, size_t bytes)
     m_vbo = 0;
     m_vbo_capacity_bytes = 0;
     glGenBuffers(1, &m_vbo);
+    // The vertex array still refers to the deleted buffer.
+    m_vertex_array.create([this] { setAttributes(); });
     bindVAO();
     glBufferData(GL_ARRAY_BUFFER, bytes, vertices, GL_DYNAMIC_DRAW);
     if (checkError("rebuild text VBO", bytes) != GL_NO_ERROR)
