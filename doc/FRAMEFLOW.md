@@ -106,6 +106,9 @@ a repaint), suspend and resume, and overlapping window animations. For a custom 
 supply CXXFLAGS with the development include paths. These checks complement
 a target image build and the two receiver smoke tests.
 
+PROFILE=1 builds the renderer harness with allocation hooks and reports
+heap allocations and GL calls per warm unit, see [Host profile](#host-profile).
+
 For the next device run, start with all FrameFlow options unset. Compare one
 option at a time against the same binary and workload, then test combinations.
 See [FrameFlow measurements](../README.e2egl.md#frameflow-measurements).
@@ -128,13 +131,15 @@ return to legacy cadence and full listbox captures.
 
 - [x] Record selection press, invalidation, submission, queue age and depth, dispatch, composition and swap completion timestamps in TestLab.
 - [x] Count missed paced slots, selection lag, snapshot allocations, logical damage, snapshot pixels and texture uploads.
-- [ ] Profile remaining heap allocations, GL state changes and framebuffer switches.
+- [x] Profile remaining heap allocations, GL state changes and framebuffer switches (host, fills only; see [Host profile](#host-profile)).
+- [ ] Extend the profile harness to text, blits, gradients and rounded rectangles.
 - [x] Add asynchronous GPU timing where supported. Separate CPU submission, swap blocking, GPU time and measured display latency.
 - [x] Collect opt-in samples in preallocated storage and export after measurement. Avoid logging and waiting for queries in the hot path.
 
 ### 2. Shared efficiency
 
 - [ ] Audit opcode parameters, temporary containers, copying and cache locality.
+- [ ] Intersect each fill with the clip once and reuse a scratch region (2 allocations per fill, 1 per clip).
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
 
@@ -167,6 +172,9 @@ return to legacy cadence and full listbox captures.
 
 - [ ] Audit stalls, busy resources and implicit synchronization. Measure bounded rotation where contention exists.
 - [x] Remove duplicate vertex buffer binds and cache sampler units per linked program.
+- [ ] Skip scene framebuffer state queries and rebinding when the framebuffer exists (about 9 calls per opcode).
+- [ ] Cache per-draw shader uniforms per linked program.
+- [ ] Use vertex array objects where available. Keep the GLES2 attribute path.
 - [ ] Evaluate broader state caching and dependency-safe batching after profiling.
 - [ ] Measure blending, overdraw, pass switches and attachment discard where supported. Preserve platform workarounds.
 
@@ -228,6 +236,62 @@ variability. Address known regressions even below that threshold.
 | 50, 59.94 and 60 Hz | P95 work within 80% of period, P99 within one period |
 | Sustained repeats | Bounded backlog and damage independent of duration where content permits |
 | Shared changes | Equivalent output and equal or better performance |
+
+### Host profile
+
+`PROFILE=1 tests/frameflow/run.sh` (with apitrace for the GL part) drives the
+real gEGLDC through warm steady-state units on both selection paths: idle
+wakeups, full and list repaints of solid fills, glide frames, key-repeat
+paint cycles and frames at two frames per press, and window fade frames.
+Allocations count only callers inside the renderer and painter code. A GL call
+is redundant when it sets state to its current value. Mesa llvmpipe, December
+2026, on top of `perf/shader-state`. Call counts, not timings.
+
+Already at target: animation frames and idle wakeups make no application heap
+allocations, idle wakeups make no GL calls, and fills are batched into one draw.
+
+| Path, unit | GL calls | Redundant | Queries and glGetError | Renderer allocations |
+| --- | --- | --- | --- | --- |
+| Preserved, list repaint | 29 | 6 | 2 | 19 |
+| Preserved, glide frame | 77 | 46 | 0.2 | 0 |
+| Preserved, repeat paint cycle | 139 | 74 | 2 | 19 |
+| Scene, full repaint | 186 | 48 | 101 | 24 |
+| Scene, list repaint | 166 | 44 | 87 | 19 |
+| Scene, glide frame | 80 | 47 | 0.5 | 0 |
+| Scene, window fade frame | 69 | 45 | 0.2 | 0 |
+
+Ranked by expected gain against risk:
+
+1. Scene framebuffer per opcode (scene paints, low to moderate risk) —
+   `bindSceneFramebuffer()` runs for every drawing opcode. When the
+   framebuffer exists, `ensureSceneFramebufferObject()` still saves state
+   it never restores: 2 `glIsEnabled`, 3 `glGetIntegerv`, 1 `glGetFloatv` and a
+   `glGetError` drain, then rebinds the same framebuffer and viewport. This is
+   most of the 186 calls of a full repaint, against 31 on the preserved path.
+   Queries and `glGetError` can stall some embedded drivers. The drain also
+   clears errors a later check would see, so its removal needs a review of
+   `glGetError` consumers.
+2. Texture shader uniforms (all event frames, low risk) — `drawTexture`
+   sends all per-draw flags (alpha, alpha test, luma, BGRA, transition,
+   premultiplication) on every draw. 25 to 46 redundant uniform calls per frame
+   or paint cycle, about 40% of an animation frame's calls. A per-program
+   cache, reset on link, extends `perf/shader-state`.
+3. Vertex attribute setup (every draw, moderate risk) — no VAOs are used.
+   Each draw sets, enables and disables its attributes: 3 calls per draw.
+4. Fixed-function state (every frame, moderate risk) — about 9 to 18
+   redundant `glDisable(GL_BLEND)`, `glActiveTexture`, `glUseProgram` and
+   `glBindBuffer` per frame. A state cache must cover every call site.
+5. Fill clipping (all paints, shared, moderate risk) — gEGLDC intersects
+   each fill with the clip twice, once for the text batch overlap test
+   (`exec`) and once to draw (`executeFill`), and each result allocates a
+   one-rectangle region. `setClip` allocates once more. A reused scratch region
+   with an in-place `gRegion &= eRect` makes these allocation-free.
+6. Opcode parameters (all backends, larger design) — gPainter allocates
+   the parameters of every opcode: 2 per fill, 2 to 3 per clip. The harness
+   mirrors this. Belongs to the opcode storage audit.
+
+Not covered: text, blits, pixmaps, gradients and rounded rectangles; real
+drivers, where the cost per call differs; timing.
 
 ### Evidence log
 
@@ -320,6 +384,12 @@ and remaining uncertainty here. Hardware results are currently unverified.
   Code review confirmed that window starts already preempt before capture.
   The renderer now makes that order explicit and releases abandoned snapshots.
   The checks above still need receiver or fault injection coverage.
+
+- Host profile (host, Mesa) — PROFILE=1 counts heap allocations and GL
+  calls per warm unit on both selection paths; results and ranking under
+  [Host profile](#host-profile). The scenario counts match the trace's
+  debug groups exactly, and two runs gave identical numbers. The profiling
+  mode is compiled only into the PROFILE binaries; RENDER_CHECK still passes.
 
 - Renderer tests (host, Mesa) — RENDER_CHECK runs the real gEGLDC on llvmpipe
   in an Xvfb window for both selection paths and reads back the presented
