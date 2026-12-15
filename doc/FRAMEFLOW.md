@@ -19,6 +19,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Rounded rectangle corners in one pass | FrameFlow commit, to split into a PR |
 | Scene framebuffer state across paint opcodes | FrameFlow commit, to split into a PR |
 | Paint clip region reuse and shared `setClip` | FrameFlow commit, to split into a PR |
+| Text blit clip reuse | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -147,7 +148,8 @@ return to legacy cadence and full listbox captures.
 
 - [ ] Audit opcode parameters, temporary containers, copying and cache locality.
 - [x] Reuse the GLES fill, rectangle and blit clip for overlap checks and drawing. Reuse the current region in shared `setClip`.
-- [ ] Reduce text layout allocations: 7 per `renderText`, including a new `Font` object and 3 clip regions.
+- [x] Reuse the text blit clip across labels and glyph passes.
+- [ ] Reuse `Font` wrappers and reduce the two remaining layout buffer allocations per `renderText`.
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
 
@@ -328,10 +330,10 @@ the one-pass corner commit:
 8. Blits (icons and pictures, low to moderate risk) — 2 `glTexParameteri`
    per blit set unchanged filtering, plus redundant texture binds, active
    texture and blend function. Blits now reuse the paint clip (item 5).
-9. Text (all lists and labels, moderate risk) — the GL side is already
-   batched: 2 draws for eight strings. The cost is layout: 7 allocations per
-   `renderText`, about 1 KB: the paragraph, a new `Font` from `getFont()`,
-   glyph vectors and 3 clip regions in `eTextPara::blit`.
+9. Text (all lists and labels, moderate risk) — the GL side already
+   batches eight strings into two text draws. Reusing the text blit clip
+   brings renderer allocations from seven to four per label. The paragraph,
+   `Font` wrapper and two layout buffers account for the remainder.
 
 Not covered: pixmaps from files, palettes, borders without radius, lines,
 spinners; real drivers, where the cost per call differs; timing.
@@ -382,6 +384,13 @@ GL/EGL call counts matched the baseline in all 19 scenarios. The profile
 uses warm single-rectangle clips. The multi-band
 intersection can still allocate a temporary region for the clipping
 rectangle.
+
+#### Text blit clip reuse
+
+The eight-label repaint went from 56 to 32 renderer allocations and from
+8,288 to 7,776 allocated bytes on both llvmpipe paths
+(`a29077650f` → `cb43cd3a21`). Text still used 49 GL/EGL calls per repaint
+on the preserved path and 67 on the scene path.
 
 ### Evidence log
 
@@ -496,6 +505,14 @@ and remaining uncertainty here. Hardware results are currently unverified.
   with an explicit clip and an offset. Receiver timing and rendering remain
   unverified. In the frame trace, `blit_us` now starts after clip preparation
   and batch overlap checks.
+
+- Text blit clip reuse (moderate, shared; `cb43cd3a21`) — intersect the
+  surface and paragraph rectangles together, then reuse the device context
+  region for the glyph pass. The warmed single-rectangle profile removed
+  three allocations per label. The offset multi-rectangle test passed on
+  software and GLES. The baseline and clip-only builds produced identical
+  RGB readbacks across 46 preserved and 45 scene frames. Banded clips can
+  still allocate a temporary region. Receiver timing remains unverified.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
