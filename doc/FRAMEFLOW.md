@@ -21,6 +21,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Paint clip region reuse and shared `setClip` | FrameFlow commit, to split into a PR |
 | Text blit clip reuse | FrameFlow commit, to split into a PR |
 | Reuse of font wrappers | FrameFlow commit, to split into a PR |
+| Font registrations kept alive while laid-out text uses them | FrameFlow commit, to split into a PR with the font wrappers |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -151,6 +152,7 @@ return to legacy cadence and full listbox captures.
 - [x] Reuse the GLES fill, rectangle and blit clip for overlap checks and drawing. Reuse the current region in shared `setClip`.
 - [x] Reuse the text blit clip across labels and glyph passes.
 - [x] Reuse `Font` wrappers across compatible font lookups.
+- [x] Keep font registrations alive while laid-out text still uses them.
 - [ ] Reduce the two remaining layout buffer allocations per `renderText`.
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
@@ -522,6 +524,11 @@ and remaining uncertainty here. Hardware results are currently unverified.
   software and GLES. The baseline and clip-only builds produced identical
   RGB readbacks across 46 preserved and 45 scene frames. Banded clips can
   still allocate a temporary region. Receiver timing remains unverified.
+  A later amendment adds `GEGLDC_CHECK_STATE`: before each scissor and
+  scene bind it compares the tracked binding and scene viewport with GL,
+  warns once and resyncs. RENDER_CHECK builds enable it and fail on any
+  mismatch. PROFILE and release builds leave it out. A raw
+  `glBindFramebuffer` swapped in for a tracked bind failed every scene test.
 
 - Font wrapper reuse (moderate, shared; `bfb72f8b10`) — keep up to eight
   wrappers per registered face, keyed by pixel width and height, tab width
@@ -532,6 +539,20 @@ and remaining uncertainty here. Hardware results are currently unverified.
   variants and all 30 renderer cases passed. The same 91 captured frames
   matched the clip-only build byte for byte. Receiver behavior and timing
   remain unverified.
+
+- Font registration lifetime (moderate, shared; `d2fd4e65b3`) — re-registering
+  an alias or `ClearFonts` deleted the `fontListEntry` while laid-out
+  paragraphs and glyphs still held wrappers pointing at it, so blitting old
+  text read freed memory. This predates the wrapper cache. Each entry now
+  counts its wrappers. Replaced entries drop their cached wrappers and are
+  retired, then freed with their FreeType face once the count reaches zero.
+  Entries still in use at shutdown are leaked on purpose. A new renderer
+  test blits a paragraph, re-registers its alias, clears all fonts and blits
+  it again with identical pixels. Under ASan the old code reports a
+  heap-use-after-free in `FTC_Face_Requester` from `eTextPara::blit`. The
+  fixed code is clean. All 32 renderer cases passed. Text paint GL calls
+  (49/67) and allocations (62 per unit) are unchanged. The font wrapper test
+  now restores the forced replacement glyphs and the registered fonts.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
