@@ -20,6 +20,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Scene framebuffer state across paint opcodes | FrameFlow commit, to split into a PR |
 | Paint clip region reuse and shared `setClip` | FrameFlow commit, to split into a PR |
 | Text blit clip reuse | FrameFlow commit, to split into a PR |
+| Reuse of font wrappers | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -149,7 +150,8 @@ return to legacy cadence and full listbox captures.
 - [ ] Audit opcode parameters, temporary containers, copying and cache locality.
 - [x] Reuse the GLES fill, rectangle and blit clip for overlap checks and drawing. Reuse the current region in shared `setClip`.
 - [x] Reuse the text blit clip across labels and glyph passes.
-- [ ] Reuse `Font` wrappers and reduce the two remaining layout buffer allocations per `renderText`.
+- [x] Reuse `Font` wrappers across compatible font lookups.
+- [ ] Reduce the two remaining layout buffer allocations per `renderText`.
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
 
@@ -331,9 +333,9 @@ the one-pass corner commit:
    per blit set unchanged filtering, plus redundant texture binds, active
    texture and blend function. Blits now reuse the paint clip (item 5).
 9. Text (all lists and labels, moderate risk) — the GL side already
-   batches eight strings into two text draws. Reusing the text blit clip
-   brings renderer allocations from seven to four per label. The paragraph,
-   `Font` wrapper and two layout buffers account for the remainder.
+   batches eight strings into two text draws. The clip and font changes
+   remove four allocations per warm label. The paragraph and two layout
+   buffers account for the remainder.
 
 Not covered: pixmaps from files, palettes, borders without radius, lines,
 spinners; real drivers, where the cost per call differs; timing.
@@ -385,12 +387,19 @@ uses warm single-rectangle clips. The multi-band
 intersection can still allocate a temporary region for the clipping
 rectangle.
 
-#### Text blit clip reuse
+#### Text blit clip and font wrapper reuse
 
-The eight-label repaint went from 56 to 32 renderer allocations and from
-8,288 to 7,776 allocated bytes on both llvmpipe paths
-(`a29077650f` → `cb43cd3a21`). Text still used 49 GL/EGL calls per repaint
-on the preserved path and 67 on the scene path.
+Both llvmpipe paths produced the same allocation profile per warm eight-label repaint.
+
+| Revision | Allocations | Bytes |
+| --- | ---: | ---: |
+| Before text changes (`a29077650f`) | 56 | 8,288 |
+| Text clip reuse (`cb43cd3a21`) | 32 | 7,776 |
+| Font wrapper reuse (`bfb72f8b10`) | 24 | 6,944 |
+
+The paragraph and its two layout buffers account for three allocations per
+label. The repaint made 49 GL/EGL calls on the preserved path and 67 on the
+scene path at each revision.
 
 ### Evidence log
 
@@ -513,6 +522,16 @@ and remaining uncertainty here. Hardware results are currently unverified.
   software and GLES. The baseline and clip-only builds produced identical
   RGB readbacks across 46 preserved and 45 scene frames. Banded clips can
   still allocate a temporary region. Receiver timing remains unverified.
+
+- Font wrapper reuse (moderate, shared; `bfb72f8b10`) — keep up to eight
+  wrappers per registered face, keyed by pixel width and height, tab width
+  and font role. Re-registering or clearing faces discards their cached
+  wrappers. FreeType owns the live face and size handles. Tests cover width
+  compression, tab widths, kerning across same-alias font roles and font
+  registration changes. The six build configurations, both GLES shader
+  variants and all 30 renderer cases passed. The same 91 captured frames
+  matched the clip-only build byte for byte. Receiver behavior and timing
+  remain unverified.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
