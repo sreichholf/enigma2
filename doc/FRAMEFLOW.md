@@ -1,9 +1,20 @@
 # Project FrameFlow — Low-latency rendering
 
 FrameFlow aims to make the cost of rendering follow visible changes and keep
-interaction responsive under sustained input. Its baseline is
+interaction responsive under sustained input. Its original baseline is
 [feature/fast-scroll-selection at 382a8115ab](https://github.com/sreichholf/enigma2/tree/382a8115abbdab2688d9bb7cb9e373c7623ff40c).
 See the [EGL backend guide](../README.e2egl.md) for configuration and diagnostics.
+
+## Upstream status
+
+The branch is based on openatv `8.0-next` plus `perf/shader-state`. Changes
+go upstream as small dedicated PRs, and the evidence log marks each one.
+
+| Change | Status |
+| --- | --- |
+| Single-rectangle clipping, selection gradient, selection command construction | Merged, [openatv/enigma2#4158](https://github.com/openatv/enigma2/pull/4158) |
+| GLES shader submission | Branch [perf/shader-state](https://github.com/sreichholf/enigma2/tree/perf/shader-state), PR pending |
+| TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
 
@@ -230,17 +241,19 @@ and remaining uncertainty here. Hardware results are currently unverified.
   The UI serializes after capture. Tested bounded capture, dropped frames,
   schema alignment and peak reset locally. GPU and scanout timing unverified.
 
-- Single-rectangle clipping (moderate, shared) — compared direct and in-place
-  results, rectangle ordering and extents with the general intersection
-  algorithm across 180,000 input pairs including multi-rectangle regions.
-  In the local host test 10,000 repeated in-place single-rectangle clips went
-  from 10,000 allocations to zero. This is an allocation count, not a receiver
-  frame-time result. Representative device smoke tests remain unverified.
+- Single-rectangle clipping (moderate, shared; merged in #4158) — compared
+  direct and in-place results, rectangle ordering and extents with the general
+  intersection algorithm across 180,000 input pairs including multi-rectangle
+  regions. In the local host test 10,000 repeated in-place single-rectangle
+  clips went from 10,000 allocations to zero. This is an allocation count, not
+  a receiver frame-time result. Representative device smoke tests remain
+  unverified.
 
-- Selection gradient (moderate, GLES event and synchronous) — transfer the
-  opcode's gradient through the pending gesture and prepare opacity once per
-  target. Native tests cover all 256 alpha values, gradient storage identity,
-  superseded tokens and fast-repeat retargeting. Device visuals unverified.
+- Selection gradient (moderate, GLES event and synchronous; merged in #4158) —
+  transfer the opcode's gradient through the pending gesture and prepare
+  opacity once per target. Native tests cover all 256 alpha values, gradient
+  storage identity, superseded tokens and fast-repeat retargeting. Device
+  visuals unverified.
 
 - Event cadence (moderate, event deadlines only) — gRC compares and waits
   in microseconds. The optional GLES clock accepts a measured rate via EGL
@@ -261,12 +274,13 @@ and remaining uncertainty here. Hardware results are currently unverified.
   and once-per-cycle erasure in the host model. Surface preservation, stale
   pixels and retarget snapshot bandwidth still need receiver measurement.
 
-- GLES shader submission (low, GLES only) — removed six redundant array
-  buffer bind sites and set invariant sampler indices once per linked program.
-  `GLES_CHECK=1 tests/frameflow/run.sh` exercises real offscreen draws on Mesa
-  llvmpipe for the GLES2 and GLES3 shader paths, including alternating programs,
-  previous/current textures and shader reinitialization. Pixel checks passed
-  locally. This does not measure receiver GPU performance.
+- GLES shader submission (low, GLES only; perf/shader-state) — removed six
+  redundant array buffer bind sites and set invariant sampler indices once per
+  linked program. `GLES_CHECK=1 tests/frameflow/run.sh` exercises real
+  offscreen draws on Mesa llvmpipe for the GLES2 and GLES3 shader paths,
+  including alternating programs, previous/current textures and shader
+  reinitialization. Pixel checks passed locally. This does not measure
+  receiver GPU performance.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
@@ -286,11 +300,11 @@ and remaining uncertainty here. Hardware results are currently unverified.
   GLES3 with TestLab, and synchronous painting with EGL. No target build,
   accelerator execution or receiver comparison is implied by these checks.
 
-- Selection command construction (moderate, shared painter) — the listbox
-  copies the gradient once into the selection spec. After capability and lock
-  checks the painter moves it into the queue-owned command. Public
-  submission and completion semantics are unchanged. Checked with and without
-  EGL and ran the host suite. Target allocation profiles remain pending.
+- Selection command construction (moderate, shared painter; merged in #4158) —
+  the listbox moves its selection spec into the painter, which moves it into
+  the queue-owned command after capability and lock checks. Public submission
+  and completion semantics are unchanged. Checked with and without EGL and ran
+  the host suite. Target allocation profiles remain pending.
 
 - Selection latency (moderate, TestLab only) — the latest press carries the
   listbox invalidation timestamp through the queue to the first successful
