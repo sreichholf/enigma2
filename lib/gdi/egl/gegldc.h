@@ -171,6 +171,13 @@ private:
 	GLuint m_animation_frame_texture;
 	GLuint m_scene_frame_texture;
 	GLuint m_scene_framebuffer;
+	// Context state. Temporary offscreen operations restore the binding and viewport.
+	GLuint m_bound_framebuffer = 0;
+	bool m_scene_viewport_set = false;
+#ifdef GEGLDC_CHECK_STATE
+	// Compares the tracked state above with GL, warns once and resyncs.
+	void checkTrackedState();
+#endif
 	GLuint m_scene_spare_frame_texture;
 	GLuint m_scene_spare_framebuffer;
 	GLuint m_scene_animation_old_texture;
@@ -375,6 +382,7 @@ private:
 	void deleteSceneFramebuffer();
 	void markSurfaceLost();
 	bool bindSceneFramebuffer();
+	void bindFramebuffer(GLuint framebuffer);
 	void bindWindowFramebuffer();
 	void bindAnimationFramebuffer();
 	bool presentAnimationFrame();
@@ -486,6 +494,9 @@ public:
 	int getGraphicsEGLMinor() const override { return m_egl_minor; }
 	int getGraphicsGLESVersion() const override { return m_gles_version; }
 	bool getGraphicsPreservedSwap() const override;
+#ifdef GEGLDC_CHECK_STATE
+	static unsigned int s_tracked_state_mismatches;
+#endif
 	bool suspendGraphics() override;
 	bool resumeGraphics() override;
 	bool isGraphicsSuspended() const override { return m_graphics_suspended; }

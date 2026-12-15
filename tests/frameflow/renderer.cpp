@@ -903,6 +903,13 @@ void run(const char* name, Renderer& r, void (*test)(Renderer&))
 	test(r);
 	r.settle();
 	alarm(0);
+#ifdef GEGLDC_CHECK_STATE
+	if (gEGLDC::s_tracked_state_mismatches) {
+		std::fprintf(stderr, "FAIL %s: tracked GL state diverged %u times\n", name, gEGLDC::s_tracked_state_mismatches);
+		gEGLDC::s_tracked_state_mismatches = 0;
+		++s_failures;
+	}
+#endif
 	std::printf("%s %s\n", s_failures == before ? "ok  " : "FAIL", name);
 	std::fflush(stdout);
 }
