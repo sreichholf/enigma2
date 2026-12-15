@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <dlfcn.h>
 #include <functional>
 #include <string>
@@ -58,6 +59,113 @@ extern "C" GLenum glGetError()
 	}
 	return real();
 }
+
+#ifdef FRAMEFLOW_PROFILE
+// Allocation profiling (run.sh PROFILE=1). Counts heap allocations whose
+// caller lies in this executable, which links gEGLDC and the painter code,
+// so Mesa's own allocations are excluded. Each site is a short call stack,
+// resolved offline with addr2line.
+#include <execinfo.h>
+#include <link.h>
+#include <new>
+
+extern "C" void* __libc_malloc(size_t);
+extern "C" void* __libc_calloc(size_t, size_t);
+extern "C" void* __libc_realloc(void*, size_t);
+
+namespace profile {
+const int DEPTH = 6;
+struct Site {
+	void* stack[DEPTH];
+	unsigned long count, bytes;
+};
+Site sites[2048];
+size_t siteCount = 0;
+unsigned long count = 0, bytes = 0;
+bool active = false;
+uintptr_t exeLow = ~uintptr_t(0), exeHigh = 0, exeBase = 0;
+thread_local bool inside = false;
+
+int findExecutable(dl_phdr_info* info, size_t, void*)
+{
+	// The first object is the executable itself.
+	exeBase = info->dlpi_addr;
+	for (int i = 0; i < info->dlpi_phnum; ++i) {
+		const auto& ph = info->dlpi_phdr[i];
+		if (ph.p_type == PT_LOAD && (ph.p_flags & PF_X)) {
+			exeLow = std::min<uintptr_t>(exeLow, info->dlpi_addr + ph.p_vaddr);
+			exeHigh = std::max<uintptr_t>(exeHigh, info->dlpi_addr + ph.p_vaddr + ph.p_memsz);
+		}
+	}
+	return 1;
+}
+
+void init()
+{
+	dl_iterate_phdr(findExecutable, nullptr);
+	void* warm[2];
+	backtrace(warm, 2); // loads the unwinder before profiling starts
+}
+
+void note(void* caller, size_t size)
+{
+	const uintptr_t pc = (uintptr_t)caller;
+	if (!active || inside || pc < exeLow || pc >= exeHigh)
+		return;
+	inside = true;
+	++count;
+	bytes += size;
+	void* frames[DEPTH + 2] = {};
+	const int depth = backtrace(frames, DEPTH + 2);
+	// Skip note() and the allocation function.
+	void* stack[DEPTH] = {};
+	for (int i = 2; i < depth && i - 2 < DEPTH; ++i)
+		stack[i - 2] = frames[i];
+	size_t i = 0;
+	for (; i < siteCount; ++i)
+		if (std::equal(stack, stack + DEPTH, sites[i].stack))
+			break;
+	if (i == siteCount && siteCount < 2048) {
+		std::copy(stack, stack + DEPTH, sites[i].stack);
+		sites[i].count = sites[i].bytes = 0;
+		++siteCount;
+	}
+	if (i < siteCount) {
+		++sites[i].count;
+		sites[i].bytes += size;
+	}
+	inside = false;
+}
+} // namespace profile
+
+extern "C" void* malloc(size_t size)
+{
+	profile::note(__builtin_return_address(0), size);
+	return __libc_malloc(size);
+}
+extern "C" void* calloc(size_t n, size_t size)
+{
+	profile::note(__builtin_return_address(0), n * size);
+	return __libc_calloc(n, size);
+}
+extern "C" void* realloc(void* p, size_t size)
+{
+	profile::note(__builtin_return_address(0), size);
+	return __libc_realloc(p, size);
+}
+static void* profiledNew(void* caller, size_t size)
+{
+	profile::note(caller, size);
+	void* p = __libc_malloc(size ? size : 1);
+	if (!p)
+		throw std::bad_alloc();
+	return p;
+}
+void* operator new(size_t size) { return profiledNew(__builtin_return_address(0), size); }
+void* operator new[](size_t size) { return profiledNew(__builtin_return_address(0), size); }
+void* operator new(size_t size, const std::nothrow_t&) noexcept { profile::note(__builtin_return_address(0), size); return __libc_malloc(size ? size : 1); }
+void* operator new[](size_t size, const std::nothrow_t&) noexcept { profile::note(__builtin_return_address(0), size); return __libc_malloc(size ? size : 1); }
+#endif
 
 namespace {
 
@@ -673,9 +781,140 @@ bool scenePath(Renderer& r)
 	return scene;
 }
 
+#ifdef FRAMEFLOW_PROFILE
+// Warm steady-state scenarios. Each measured unit is wrapped in a KHR_debug
+// group named "<scenario> <n>" so the GL trace can be split the same way;
+// heap allocations are counted here per unit.
+using DebugGroupPush = void (*)(GLenum, GLuint, GLsizei, const char*);
+using DebugGroupPop = void (*)();
+DebugGroupPush s_push;
+DebugGroupPop s_pop;
+
+struct Scenario {
+	const char* name;
+	unsigned long units = 0, count = 0, bytes = 0, maxCount = 0;
+};
+std::vector<Scenario> s_scenarios;
+FILE* s_sites;
+
+template <typename F> void measure(Scenario& scenario, F&& unit)
+{
+	const std::string label = std::string(scenario.name) + " " + std::to_string(scenario.units);
+	if (s_push)
+		s_push(0x824A /* GL_DEBUG_SOURCE_APPLICATION */, 1, -1, label.c_str());
+	const unsigned long count = profile::count, bytes = profile::bytes;
+	profile::active = true;
+	unit();
+	profile::active = false;
+	if (s_pop)
+		s_pop();
+	++scenario.units;
+	scenario.count += profile::count - count;
+	scenario.bytes += profile::bytes - bytes;
+	scenario.maxCount = std::max(scenario.maxCount, profile::count - count);
+}
+
+void dumpSites(const char* scenario)
+{
+	for (size_t i = 0; i < profile::siteCount; ++i) {
+		const auto& site = profile::sites[i];
+		std::fprintf(s_sites, "%s\t%lu\t%lu", scenario, site.count, site.bytes);
+		for (void* pc : site.stack)
+			if (pc)
+				std::fprintf(s_sites, "\t0x%lx", (unsigned long)((uintptr_t)pc - profile::exeBase - 1));
+		std::fprintf(s_sites, "\n");
+	}
+	profile::siteCount = 0;
+}
+
+// Runs a scenario: warmup units first, then measured ones.
+template <typename F> void scenario(const char* name, int warmup, int measured, F&& unit)
+{
+	s_scenarios.push_back({name});
+	Scenario& current = s_scenarios.back();
+	for (int i = 0; i < warmup; ++i)
+		unit([](auto&& f) { f(); });
+	for (int i = 0; i < measured; ++i)
+		unit([&](auto&& f) { measure(current, f); });
+	dumpSites(name);
+}
+
+void profileScenarios(Renderer& r)
+{
+	r.settle();
+	r.paintScreen(0);
+	r.flush();
+	// No deadline: a wakeup must do nothing.
+	scenario("idle-wakeup", 5, 50, [&](auto&& m) { m([&] { r.frameAt(s_now_us + 16000); }); });
+	scenario("static-full-repaint", 5, 50, [&](auto&& m) { m([&] { r.paintScreen(0); r.flush(); }); });
+	scenario("static-list-repaint", 5, 50, [&](auto&& m) { m([&] { r.paintList(0); r.flush(); }); });
+	// One gesture over three rows, down and back; every animation frame.
+	int at = 0;
+	scenario("glide-frame", 4, 12, [&](auto&& m) {
+		const int to = at ? 0 : 3;
+		selectRow(r, at, to);
+		at = to;
+		while (r.animating())
+			m([&] { r.frameAt(s_now_us + 16000); });
+	});
+	// Key repeat: one row per press every two frames, as a held key at
+	// about 30 Hz against a 60 Hz output, sweeping down and up.
+	int row_at = 0, step = 1;
+	auto press = [&](auto&& m, bool measurePaint) {
+		if (row_at + step < 0 || row_at + step >= LIST.height() / ROW_HEIGHT)
+			step = -step;
+		const int from = row_at;
+		row_at += step;
+		if (measurePaint)
+			m([&] { selectRow(r, from, row_at); });
+		else
+			selectRow(r, from, row_at);
+		for (int i = 0; i < 2; ++i)
+			if (!measurePaint)
+				m([&] { r.frameAt(s_now_us + 16000); });
+			else
+				r.frameAt(s_now_us + 16000);
+	};
+	scenario("repeat-paint-cycle", 10, 60, [&](auto&& m) { press(m, true); });
+	scenario("repeat-frame", 10, 60, [&](auto&& m) { press(m, false); });
+	r.settle();
+#ifdef HAVE_LIBSDL
+	r.paintScreen(0);
+	r.flush();
+	bool second = false;
+	scenario("window-fade-frame", 2, 6, [&](auto&& m) {
+		showWindow(r, second ? WINDOW_B : WINDOW_A, second ? BLUE : GREEN);
+		second = !second;
+		while (r.animating())
+			m([&] { r.frameAt(s_now_us + 16000); });
+		r.paintScreen(0);
+		r.flush();
+	});
+#endif
+	r.settle();
+}
+
+int runProfile(Renderer& r, const char* sitesPath)
+{
+	s_push = (DebugGroupPush)eglGetProcAddress("glPushDebugGroupKHR");
+	s_pop = (DebugGroupPop)eglGetProcAddress("glPopDebugGroupKHR");
+	s_sites = std::fopen(sitesPath, "w");
+	if (!s_sites)
+		return 1;
+	s_scenarios.reserve(16);
+	profileScenarios(r);
+	std::fclose(s_sites);
+	std::printf("%-22s %6s %10s %10s %8s\n", "scenario", "units", "allocs/u", "bytes/u", "max");
+	for (const auto& s : s_scenarios)
+		std::printf("%-22s %6lu %10.2f %10.1f %8lu\n", s.name, s.units, s.units ? (double)s.count / s.units : 0.0,
+			s.units ? (double)s.bytes / s.units : 0.0, s.maxCount);
+	return 0;
+}
+#endif
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
 	// The event renderer with default FrameFlow options, whatever the
 	// caller's environment says.
@@ -684,6 +923,9 @@ int main()
 	for (const char* option : {"E2EGL_FRAMEFLOW_DAMAGE", "E2EGL_FRAMEFLOW_RETAIN", "E2EGL_FRAMEFLOW_MHZ", "E2EGL_FRAMEFLOW_GPU"})
 		unsetenv(option);
 	gEGLDCSetAnimationListbox(1);
+#ifdef FRAMEFLOW_PROFILE
+	profile::init();
+#endif
 	signal(SIGALRM, watchdog);
 	alarm(60);
 	Renderer r;
@@ -708,6 +950,13 @@ int main()
 	}
 	alarm(0);
 	std::printf("renderer path: %s\n", expectScene ? "scene framebuffer" : "preserved-swap damage");
+#ifdef FRAMEFLOW_PROFILE
+	if (argc > 2 && std::string(argv[1]) == "--profile")
+		return runProfile(r, argv[2]);
+#else
+	(void)argc;
+	(void)argv;
+#endif
 	run("static paint is presented", r, testStaticPaint);
 	run("selection glides to its target", r, testGlide);
 	run("empty flush keeps the moving bar", r, testEmptyFlush);
