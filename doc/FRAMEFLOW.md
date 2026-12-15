@@ -17,6 +17,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | GLES shader submission | Branch [perf/shader-state](https://github.com/sreichholf/enigma2/tree/perf/shader-state), PR pending |
 | Shader uniform cache, scene framebuffer queries, vertex array objects | Branch [perf/shader-uniforms](https://github.com/sreichholf/enigma2/tree/perf/shader-uniforms), PR pending (after perf/shader-state) |
 | Rounded rectangle corners in one pass | FrameFlow commit, to split into a PR |
+| Scene framebuffer state across paint opcodes | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -179,10 +180,10 @@ return to legacy cadence and full listbox captures.
 - [ ] Audit stalls, busy resources and implicit synchronization. Measure bounded rotation where contention exists.
 - [x] Remove duplicate vertex buffer binds and cache sampler units per linked program.
 - [x] Skip scene framebuffer state queries when the framebuffer exists.
-- [ ] Avoid rebinding the scene framebuffer and viewport per opcode. Review the per-opcode `glGetError` drain.
+- [x] Reuse the scene framebuffer and viewport across opcodes. Scope `glGetError` drains to operations that check for errors.
 - [x] Cache per-draw shader uniforms per linked program.
 - [x] Use vertex array objects where available. Keep the GLES2 attribute path.
-- [ ] Track the bound framebuffer instead of querying it in `setGlScissor()` (30 queries per rounded list paint on the scene path).
+- [x] Track the bound framebuffer for `setGlScissor()` without a GL query.
 - [ ] Set texture filtering only when it changes (2 `glTexParameteri` per blit) and skip redundant scissor enables.
 - [x] Draw rounded rectangle corners in one pass, without a vertex vector per shape (36 draws for 8 rows down to 16).
 - [ ] Batch rounded rectangles across shapes: rectangle parameters as vertex attributes, two draws per paint. Only if devices still show the cost.
@@ -277,20 +278,16 @@ allocations, idle wakeups make no GL calls, and fills are batched into one draw.
 
 Items 1 to 3 are done in `perf/shader-uniforms`: the uniform cache saves 38 to
 41% of animation frame calls, skipping the framebuffer queries 46 to 48% of
-scene paint calls, and VAOs another 8 to 17%. The remaining queries on scene
-paints are the kept `glGetError` drain.
+scene paint calls, and VAOs another 8 to 17%. The shader branch retained the
+per-opcode `glGetError` drain.
 
 Ranked by expected gain against risk:
 
-1. Done. Scene framebuffer per opcode (scene paints, low to moderate risk) —
-   `bindSceneFramebuffer()` runs for every drawing opcode. When the
-   framebuffer exists, `ensureSceneFramebufferObject()` still saves state
-   it never restores: 2 `glIsEnabled`, 3 `glGetIntegerv`, 1 `glGetFloatv` and a
-   `glGetError` drain, then rebinds the same framebuffer and viewport. This is
-   most of the 186 calls of a full repaint, against 31 on the preserved path.
-   Queries and `glGetError` can stall some embedded drivers. The drain also
-   clears errors a later check would see, so its removal needs a review of
-   `glGetError` consumers.
+1. Done. Scene framebuffer per opcode (scene paints, moderate risk) —
+   `perf/shader-uniforms` skips saving GL state when the framebuffer already
+   exists. FrameFlow skips redundant framebuffer binds and viewport updates,
+   uses the tracked binding for clipping, and drains errors at checked
+   operations such as texture uploads and frame copies.
 2. Done. Texture shader uniforms (all event frames, low risk) — `drawTexture`
    sends all per-draw flags (alpha, alpha test, luma, BGRA, transition,
    premultiplication) on every draw. 25 to 46 redundant uniform calls per frame
@@ -326,9 +323,8 @@ the one-pass corner commit:
 7. Rounded rectangles (skinned lists and backgrounds, moderate risk) — each
    corner was a separate scissored draw: 36 draws for eight rows, with 28
    redundant scissor enables and a vertex vector per shape. Done for solid
-   fills in one pass per rectangle (arrows in the table). Left: 8 redundant
-   `glBlendFuncSeparate` per paint, and on the scene path `setGlScissor()`
-   still asks for the framebuffer binding on every call for other draws.
+   fills in one pass per rectangle (arrows in the table). Eight redundant
+   `glBlendFuncSeparate` calls per paint remain.
 8. Blits (icons and pictures, low to moderate risk) — 2 `glTexParameteri`
    per blit set unchanged filtering, plus redundant texture binds, active
    texture and blend function. Each blit allocates two one-rectangle regions,
@@ -336,11 +332,33 @@ the one-pass corner commit:
 9. Text (all lists and labels, moderate risk) — the GL side is already
    batched: 2 draws for eight strings. The cost is layout: 7 allocations per
    `renderText`, about 1 KB: the paragraph, a new `Font` from `getFont()`,
-   glyph vectors and 3 clip regions in `eTextPara::blit`. On the scene path
-   each text opcode rebinds the framebuffer and drains `glGetError` (item 1).
+   glyph vectors and 3 clip regions in `eTextPara::blit`.
 
 Not covered: pixmaps from files, palettes, borders without radius, lines,
 spinners; real drivers, where the cost per call differs; timing.
+
+#### Scene framebuffer state
+
+GL/EGL calls per warm paint on Mesa llvmpipe with Xvfb and apitrace. The
+comparison uses the FrameFlow handover tip `2589ed069b` and the renderer change
+`e1ba69e623`.
+
+| Paint | Preserved | Scene before | Scene after | Scene reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Full repaint | 26 | 85 | 44 | 48% |
+| List repaint | 24 | 77 | 42 | 45% |
+| Rounded list | 160 | 214 | 178 | 17% |
+| Icon list | 190 | 280 | 209 | 25% |
+| Text list | 49 | 126 | 67 | 47% |
+| Repeat paint cycle | 78 | 102 | 70 | 31% |
+
+Scene list paints now make four framebuffer binds and two viewport updates.
+The icon paint previously made 24 binds, 22 viewport updates and 10
+framebuffer binding queries. Each profiled scene paint now makes zero binding
+queries. Calls to `glGetError` fell from 14 to 2 for the solid list and from
+27 to 7 for the text list. Draw and renderer allocation counts stayed the
+same. All nine preserved scenarios had the same call counts. Idle wakeups
+still made zero GL calls and allocated nothing in the renderer.
 
 ### Evidence log
 
@@ -429,6 +447,18 @@ and remaining uncertainty here. Hardware results are currently unverified.
   by rasterization and did not change measurably. On a receiver, slower cores
   and vendor drivers make each draw more expensive; `rect_us` and `round=`
   in the `[e2egl:frame]` trace give the device figure.
+
+- Scene framebuffer state (moderate, GLES; `e1ba69e623`) — track the draw
+  framebuffer through painting, presentation, captures and animation. Reuse
+  the scene viewport and resolve scissors from the tracked binding. Keep
+  the error checks for copies, readback and text, and drain earlier errors
+  before compact captures and cold texture uploads. Scene paint calls fell
+  17–48% on llvmpipe. All six syntax configurations, the DreamNextGen syntax
+  check, the GLES2 and GLES3 shader checks and all 24 renderer cases passed.
+  RGB readbacks matched byte for byte across 44 preserved and 43 scene frames.
+  The scene test also produced identical pixels with `GL_INVALID_ENUM`
+  pending before the first icon upload. Receiver behavior and timing remain
+  unverified.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
