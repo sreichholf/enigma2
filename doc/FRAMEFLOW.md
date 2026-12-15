@@ -7,13 +7,15 @@ See the [EGL backend guide](../README.e2egl.md) for configuration and diagnostic
 
 ## Upstream status
 
-The branch is based on openatv `8.0-next` plus `perf/shader-state`. Changes
+The branch is based on openatv `8.0-next` plus `perf/shader-state` and
+`perf/shader-uniforms`. Changes
 go upstream as small dedicated PRs, and the evidence log marks each one.
 
 | Change | Status |
 | --- | --- |
 | Single-rectangle clipping, selection gradient, selection command construction | Merged, [openatv/enigma2#4158](https://github.com/openatv/enigma2/pull/4158) |
 | GLES shader submission | Branch [perf/shader-state](https://github.com/sreichholf/enigma2/tree/perf/shader-state), PR pending |
+| Shader uniform cache, scene framebuffer queries, vertex array objects | Branch [perf/shader-uniforms](https://github.com/sreichholf/enigma2/tree/perf/shader-uniforms), PR pending (after perf/shader-state) |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -172,9 +174,10 @@ return to legacy cadence and full listbox captures.
 
 - [ ] Audit stalls, busy resources and implicit synchronization. Measure bounded rotation where contention exists.
 - [x] Remove duplicate vertex buffer binds and cache sampler units per linked program.
-- [ ] Skip scene framebuffer state queries and rebinding when the framebuffer exists (about 9 calls per opcode).
-- [ ] Cache per-draw shader uniforms per linked program.
-- [ ] Use vertex array objects where available. Keep the GLES2 attribute path.
+- [x] Skip scene framebuffer state queries when the framebuffer exists.
+- [ ] Avoid rebinding the scene framebuffer and viewport per opcode. Review the per-opcode `glGetError` drain.
+- [x] Cache per-draw shader uniforms per linked program.
+- [x] Use vertex array objects where available. Keep the GLES2 attribute path.
 - [ ] Evaluate broader state caching and dependency-safe batching after profiling.
 - [ ] Measure blending, overdraw, pass switches and attachment discard where supported. Preserve platform workarounds.
 
@@ -245,24 +248,30 @@ wakeups, full and list repaints of solid fills, glide frames, key-repeat
 paint cycles and frames at two frames per press, and window fade frames.
 Allocations count only callers inside the renderer and painter code. A GL call
 is redundant when it sets state to its current value. Mesa llvmpipe, December
-2026, on top of `perf/shader-state`. Call counts, not timings.
+2026. Call counts, not timings. "Before" is `perf/shader-state`, "now" adds
+`perf/shader-uniforms`.
 
 Already at target: animation frames and idle wakeups make no application heap
 allocations, idle wakeups make no GL calls, and fills are batched into one draw.
 
-| Path, unit | GL calls | Redundant | Queries and glGetError | Renderer allocations |
-| --- | --- | --- | --- | --- |
-| Preserved, list repaint | 29 | 6 | 2 | 19 |
-| Preserved, glide frame | 77 | 46 | 0.2 | 0 |
-| Preserved, repeat paint cycle | 139 | 74 | 2 | 19 |
-| Scene, full repaint | 186 | 48 | 101 | 24 |
-| Scene, list repaint | 166 | 44 | 87 | 19 |
-| Scene, glide frame | 80 | 47 | 0.5 | 0 |
-| Scene, window fade frame | 69 | 45 | 0.2 | 0 |
+| Path, unit | GL calls before | GL calls now | Redundant now | Queries and glGetError | Renderer allocations |
+| --- | --- | --- | --- | --- | --- |
+| Preserved, list repaint | 29 | 24 | 5 | 2 | 19 |
+| Preserved, glide frame | 77 | 40 | 16 | 0.2 | 0 |
+| Preserved, repeat paint cycle | 139 | 78 | 27 | 2 | 19 |
+| Scene, full repaint | 186 | 85 | 37 | 16 | 24 |
+| Scene, list repaint | 166 | 77 | 33 | 14 | 19 |
+| Scene, glide frame | 80 | 41 | 17 | 0.5 | 0 |
+| Scene, window fade frame | 69 | 36 | 19 | 0.2 | 0 |
+
+Items 1 to 3 are done in `perf/shader-uniforms`: the uniform cache saves 38 to
+41% of animation frame calls, skipping the framebuffer queries 46 to 48% of
+scene paint calls, and VAOs another 8 to 17%. The remaining queries on scene
+paints are the kept `glGetError` drain.
 
 Ranked by expected gain against risk:
 
-1. Scene framebuffer per opcode (scene paints, low to moderate risk) —
+1. Done. Scene framebuffer per opcode (scene paints, low to moderate risk) —
    `bindSceneFramebuffer()` runs for every drawing opcode. When the
    framebuffer exists, `ensureSceneFramebufferObject()` still saves state
    it never restores: 2 `glIsEnabled`, 3 `glGetIntegerv`, 1 `glGetFloatv` and a
@@ -271,12 +280,12 @@ Ranked by expected gain against risk:
    Queries and `glGetError` can stall some embedded drivers. The drain also
    clears errors a later check would see, so its removal needs a review of
    `glGetError` consumers.
-2. Texture shader uniforms (all event frames, low risk) — `drawTexture`
+2. Done. Texture shader uniforms (all event frames, low risk) — `drawTexture`
    sends all per-draw flags (alpha, alpha test, luma, BGRA, transition,
    premultiplication) on every draw. 25 to 46 redundant uniform calls per frame
    or paint cycle, about 40% of an animation frame's calls. A per-program
    cache, reset on link, extends `perf/shader-state`.
-3. Vertex attribute setup (every draw, moderate risk) — no VAOs are used.
+3. Done. Vertex attribute setup (every draw, moderate risk) — no VAOs are used.
    Each draw sets, enables and disables its attributes: 3 calls per draw.
 4. Fixed-function state (every frame, moderate risk) — about 9 to 18
    redundant `glDisable(GL_BLEND)`, `glActiveTexture`, `glUseProgram` and
@@ -345,6 +354,21 @@ and remaining uncertainty here. Hardware results are currently unverified.
   including alternating programs, previous/current textures and shader
   reinitialization. Pixel checks passed locally. This does not measure
   receiver GPU performance.
+
+- Shader uniform cache (low, GLES only; perf/shader-uniforms) — scalar and
+  vec4 uniforms are cached per linked program and reset on link and release.
+  Host profile: 38 to 41% fewer GL calls per animation frame.
+
+- Scene framebuffer queries (low, scene path; perf/shader-uniforms) — return
+  before saving GL state when the framebuffer exists. The `glGetError` drain
+  stays, as later checks expect cleared errors. Host profile: 46 to 48% fewer
+  GL calls per scene paint.
+
+- Vertex array objects (moderate, GLES3 only; perf/shader-uniforms) — one VAO
+  per vertex layout; GLES2 and failed creation keep per-draw attributes.
+  Attributes are never set at init, where another shader's VAO may be bound;
+  the GLES3 reinitialization pixel test caught that. Host profile: 8 to 17%
+  fewer GL calls. The text vertex buffer rebuild path is untested.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
