@@ -104,7 +104,9 @@ after 60 s. The tests own the animation clock, so frames are deterministic.
 They cover a glide, an empty flush mid-gesture, key-repeat retargeting,
 cancellation, a popup drawn over the list, OSD moves (also with an injected
 eglMakeCurrent or frame copy failure, and a retry while the gesture waits for
-a repaint), suspend and resume, and overlapping window animations. For a custom sysroot
+a repaint), suspend and resume, overlapping window animations, and rounded
+rectangles, alpha and scaled blits and text. Text uses the real layout code and
+needs HarfBuzz and FriBidi headers; without them it is left out. For a custom sysroot
 supply CXXFLAGS with the development include paths. These checks complement
 a target image build and the two receiver smoke tests.
 
@@ -134,14 +136,15 @@ return to legacy cadence and full listbox captures.
 - [x] Record selection press, invalidation, submission, queue age and depth, dispatch, composition and swap completion timestamps in TestLab.
 - [x] Count missed paced slots, selection lag, snapshot allocations, logical damage, snapshot pixels and texture uploads.
 - [x] Profile remaining heap allocations, GL state changes and framebuffer switches (host, fills only; see [Host profile](#host-profile)).
-- [ ] Extend the profile harness to text, blits, gradients and rounded rectangles.
+- [x] Extend the profile harness to text, blits, gradients and rounded rectangles.
 - [x] Add asynchronous GPU timing where supported. Separate CPU submission, swap blocking, GPU time and measured display latency.
 - [x] Collect opt-in samples in preallocated storage and export after measurement. Avoid logging and waiting for queries in the hot path.
 
 ### 2. Shared efficiency
 
 - [ ] Audit opcode parameters, temporary containers, copying and cache locality.
-- [ ] Intersect each fill with the clip once and reuse a scratch region (2 allocations per fill, 1 per clip).
+- [ ] Intersect each fill, rectangle and blit with the clip once and reuse a scratch region (2 allocations per draw, 1 per clip).
+- [ ] Reduce text layout allocations: 7 per `renderText`, including a new `Font` object and 3 clip regions.
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
 
@@ -178,6 +181,9 @@ return to legacy cadence and full listbox captures.
 - [ ] Avoid rebinding the scene framebuffer and viewport per opcode. Review the per-opcode `glGetError` drain.
 - [x] Cache per-draw shader uniforms per linked program.
 - [x] Use vertex array objects where available. Keep the GLES2 attribute path.
+- [ ] Track the bound framebuffer instead of querying it in `setGlScissor()` (30 queries per rounded list paint on the scene path).
+- [ ] Set texture filtering only when it changes (2 `glTexParameteri` per blit) and skip redundant scissor enables.
+- [ ] Draw rounded rectangles in fewer passes (36 draws for 8 rows) and without a vertex vector per shape.
 - [ ] Evaluate broader state caching and dependency-safe batching after profiling.
 - [ ] Measure blending, overdraw, pass switches and attachment discard where supported. Preserve platform workarounds.
 
@@ -244,8 +250,11 @@ variability. Address known regressions even below that threshold.
 
 `PROFILE=1 tests/frameflow/run.sh` (with apitrace for the GL part) drives the
 real gEGLDC through warm steady-state units on both selection paths: idle
-wakeups, full and list repaints of solid fills, glide frames, key-repeat
-paint cycles and frames at two frames per press, and window fade frames.
+wakeups, full and list repaints of solid fills, list repaints with rounded
+rows (one with a gradient and border), with an alpha-blended icon per row and
+a scaled rounded picture, and with a text title per row, glide frames,
+key-repeat paint cycles and frames at two frames per press, and window fade
+frames.
 Allocations count only callers inside the renderer and painter code. A GL call
 is redundant when it sets state to its current value. Mesa llvmpipe, December
 2026. Call counts, not timings. "Before" is `perf/shader-state`, "now" adds
@@ -299,8 +308,36 @@ Ranked by expected gain against risk:
    the parameters of every opcode: 2 per fill, 2 to 3 per clip. The harness
    mirrors this. Belongs to the opcode storage audit.
 
-Not covered: text, blits, pixmaps, gradients and rounded rectangles; real
-drivers, where the cost per call differs; timing.
+Content paints, eight list rows each, on `perf/shader-uniforms`:
+
+| Path, unit | GL calls | Redundant | Draws | Queries and glGetError | Renderer allocations |
+| --- | --- | --- | --- | --- | --- |
+| Preserved, list repaint (solid) | 24 | 5 | 1 | 2 | 19 |
+| Preserved, rounded list repaint | 321 | 107 | 37 | 2 | 26 |
+| Preserved, icon list repaint | 190 | 78 | 10 | 2 | 38 |
+| Preserved, text list repaint | 49 | 6 | 2 | 7 | 75 |
+| Scene, rounded list repaint | 403 | 137 | 38 | 44 | 26 |
+| Scene, icon list repaint | 280 | 130 | 11 | 23 | 38 |
+| Scene, text list repaint | 126 | 53 | 3 | 27 | 75 |
+
+7. Rounded rectangles (skinned lists and backgrounds, moderate risk) — 36
+   draws for eight rows, each binding program, VAO and buffer again, plus 28
+   redundant `glEnable(GL_SCISSOR_TEST)` and 8 `glBlendFuncSeparate`.
+   `drawRoundedSolidRect()` allocates a vertex vector per shape. On the scene
+   path `setGlScissor()` asks for the framebuffer binding on every call: 30
+   `glGetIntegerv` per paint.
+8. Blits (icons and pictures, low to moderate risk) — 2 `glTexParameteri`
+   per blit set unchanged filtering, plus redundant texture binds, active
+   texture and blend function. Each blit allocates two one-rectangle regions,
+   in `exec` and `executeBlit`, as fills do.
+9. Text (all lists and labels, moderate risk) — the GL side is already
+   batched: 2 draws for eight strings. The cost is layout: 7 allocations per
+   `renderText`, about 1 KB: the paragraph, a new `Font` from `getFont()`,
+   glyph vectors and 3 clip regions in `eTextPara::blit`. On the scene path
+   each text opcode rebinds the framebuffer and drains `glGetError` (item 1).
+
+Not covered: pixmaps from files, palettes, borders without radius, lines,
+spinners; real drivers, where the cost per call differs; timing.
 
 ### Evidence log
 
