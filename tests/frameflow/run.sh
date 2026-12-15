@@ -60,6 +60,12 @@ renderer="lib/gdi/egl/gegldc.cpp lib/gdi/egl/gselectiongesture.cpp lib/gdi/egl/g
 	lib/gdi/compositing.cpp lib/gdi/region.cpp lib/gdi/erect.cpp lib/gdi/gmaindc.cpp lib/gdi/spinner.cpp
 	lib/gdi/gfont_atlas.cpp lib/base/init.cpp tests/frameflow/renderer_stubs.cpp
 	tests/frameflow/renderer_sdl_stubs.cpp tests/frameflow/renderer.cpp"
+# Text goes through the real layout code when its libraries are installed.
+text=
+if pkg-config --exists harfbuzz fribidi; then
+	renderer="$renderer lib/gdi/font.cpp lib/gdi/font_arabic.cpp lib/gdi/gfont.cpp"
+	text="-DFRAMEFLOW_TEXT $(pkg-config --cflags --libs harfbuzz fribidi)"
+fi
 render() {
 	out=$1
 	shift
@@ -68,7 +74,7 @@ render() {
 		-DgAnimationNowUs=gAnimationRealNowUs -o "$out.clock.o"
 	# DEBUG keeps eDebug; FRAMEFLOW_VERBOSE=1 prints the renderer log.
 	compile -w -include climits -DDEBUG -DHAVE_EGL -DHAVE_GLES3 $(pkg-config --cflags x11) "$@" $renderer "$out.clock.o" \
-		-o "$out" -ldl -lEGL -lGLESv2 -lX11 $(pkg-config --libs sigc++-2.0 freetype2) -lpthread
+		$text -o "$out" -ldl -lEGL -lGLESv2 -lX11 $(pkg-config --libs sigc++-2.0 freetype2) -lpthread
 }
 startXvfb() {
 	[ -z "$xvfb" ] || return 0
