@@ -572,6 +572,241 @@ void testClippedPaint(Renderer& r)
 	CHECK(at(20, 6) == BACKGROUND);
 }
 
+void testBlitTextureFiltering(Renderer& r)
+{
+	auto makePixmap = []() {
+		ePtr<gPixmap> pixmap = new gPixmap(eSize(2, 1), 32);
+		pixmap->surface->transparent = true;
+		auto* pixels = static_cast<unsigned int*>(pixmap->surface->data);
+		pixels[0] = 0xffff0000;
+		pixels[1] = 0xff00ff00;
+		return pixmap;
+	};
+	auto pixmap = makePixmap();
+	const unsigned int red = 0xff0000, green = 0x00ff00;
+	const int nearest = gPixmap::blitScale | gPixmap::blitAlphaBlend;
+	const int linear = gPixmap::blitScale;
+	const eRect first(820, 120, 32, 24), second(860, 120, 32, 24), third(900, 120, 32, 24),
+		fourth(940, 120, 32, 24), fifth(980, 120, 32, 24), sixth(1020, 120, 32, 24);
+	r.clip(STATUS);
+	r.blit(pixmap, first, nearest);
+	r.blit(pixmap, second, linear);
+	r.blit(pixmap, third, linear);
+	r.blit(pixmap, fourth, nearest);
+
+	// A dispatched GL callback can change the filters on a managed texture.
+	std::function<void()> changeFilter = [&] {
+		glBindTexture(GL_TEXTURE_2D, pixmap->surface->gl_texture_id);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	};
+	r.exec(gOpcode::invoke, [&](gOpcode& o) { o.parm.invoke = &changeFilter; });
+	r.blit(pixmap, fifth, nearest);
+
+	// Retire the object while its cached filter is nearest. A replacement
+	// starts linear, including when the driver recycles the old name.
+	pixmap = nullptr;
+	auto replacement = makePixmap();
+	r.blit(replacement, sixth, nearest);
+	r.flush();
+
+	const auto screen = r.screen();
+	auto leftOfEdge = [&](const eRect& rect) { return screen.at(rect.center().x() - 1, rect.center().y()); };
+	for (const auto& rect : {first, fourth, fifth, sixth}) {
+		CHECK(leftOfEdge(rect) == red);
+		CHECK(screen.at(rect.center().x(), rect.center().y()) == green);
+	}
+	const unsigned int mixed = leftOfEdge(second);
+	CHECK((mixed & red) && (mixed & green));
+	CHECK(leftOfEdge(third) == mixed);
+}
+
+#ifdef FRAMEFLOW_TEXT
+void testClippedText(Renderer& r)
+{
+	const ePoint offset(32, 20);
+	const eRect textArea(0, 0, 64, 44);
+	const eRect first(3, 0, 22, 44);
+	const eRect second(36, 0, 42, 44);
+	const gRegion bands = gRegion(first) | gRegion(second);
+	const char* label = "MMMMMMMM";
+	auto checkPixels = [&](int width, int height, auto pixel) {
+		int firstPixels = 0, secondPixels = 0;
+		bool outsideClean = true;
+		for (int y = 0; y < height; ++y)
+			for (int x = 0; x < width; ++x) {
+				if (pixel(x, y) == BACKGROUND)
+					continue;
+				const ePoint point(x - offset.x(), y - offset.y());
+				if (first.contains(point))
+					++firstPixels;
+				else if (second.contains(point) && textArea.contains(point))
+					++secondPixels;
+				else
+					outsideClean = false;
+			}
+		CHECK(firstPixels > 20);
+		CHECK(secondPixels > 20);
+		CHECK(outsideClean);
+	};
+
+	r.exec(gOpcode::setOffset, [&](gOpcode& o) { o.parm.setOffset = new gOpcode::para::psetOffset{offset, 0}; });
+	r.exec(gOpcode::setClip, [&](gOpcode& o) { o.parm.clip = new gOpcode::para::psetClip{bands}; });
+	r.font(s_content->font);
+	r.text(textArea, label, TEXT);
+	r.flush();
+	const Screen screen = r.screen();
+	checkPixels(115, 86, [&](int x, int y) { return screen.at(x, y); });
+
+	const eSize size(88, 70);
+	ePtr<gPixmap> target = new gPixmap(size, 32);
+	auto row = [&](int y) {
+		return reinterpret_cast<unsigned int*>(static_cast<unsigned char*>(target->surface->data) + y * target->surface->stride);
+	};
+	for (int y = 0; y < size.height(); ++y)
+		std::fill_n(row(y), size.width(), 0xff000000 | BACKGROUND);
+	gDC dc(target);
+	dc.getClip() = bands;
+	dc.getClip().moveBy(offset);
+	eTextPara paragraph(textArea);
+	paragraph.setFont(s_content->font);
+	paragraph.renderString(label);
+	paragraph.blit(dc, offset, rgb(BACKGROUND), rgb(TEXT));
+	checkPixels(size.width(), size.height(), [&](int x, int y) { return row(y)[x] & 0xffffff; });
+}
+
+void testFontWrappers(Renderer&)
+{
+	auto& renderer = *fontRenderClass::getInstance();
+	const char* file = "data/fonts/LiberationSans-Regular.ttf";
+	const char* alias = "FrameFlowVariants";
+	// Leave only the font the other tests registered, without forced glyphs.
+	struct Restore
+	{
+		fontRenderClass& renderer;
+		const char* file;
+		~Restore()
+		{
+			eTextPara::clearForcedReplacementGlyphs();
+			renderer.ClearFonts();
+			renderer.AddFont(file, "Regular", 100);
+		}
+	} restore{renderer, file};
+	CHECK(renderer.AddFont(file, alias, 125) == alias);
+	ePtr<Font> regular, repeated, narrow, wideTab, remapped;
+	CHECK(renderer.getFont(regular, alias, 24) == 0);
+	CHECK(renderer.getFont(repeated, alias, 24) == 0);
+	CHECK(renderer.getFont(narrow, alias, 24, -1, 12) == 0);
+	CHECK(renderer.getFont(wideTab, alias, 24, 320) == 0);
+	if (!regular || !repeated || !narrow || !wideTab)
+		return;
+	CHECK(regular.operator->() == repeated.operator->());
+	CHECK(regular->font.width == 30 && regular->font.height == 30 && regular->tabwidth == 240);
+	CHECK(narrow->font.width == 12 && narrow->font.height == 30 && narrow->tabwidth == 240);
+	CHECK(wideTab->font.width == 30 && wideTab->tabwidth == 320);
+
+	gFont normalSpec(alias, 24), narrowSpec(alias, 24);
+	narrowSpec.pointWidth = 12;
+	auto width = [](const gFont& font, int tabwidth, const char* text = "MM\tMM") {
+		eTextPara paragraph(eRect(0, 0, 480, 60));
+		paragraph.setFont(&font, tabwidth);
+		paragraph.renderString(text);
+		return paragraph.getBoundBox().width();
+	};
+	const int normalWidth = width(normalSpec, -1);
+	CHECK(width(narrowSpec, -1) < normalWidth);
+	CHECK(width(normalSpec, 320) > normalWidth);
+	CHECK(width(normalSpec, -1) == normalWidth);
+
+	const int kerned = width(normalSpec, -1, "AV");
+	eTextPara::setReplacementFont(alias);
+	eTextPara::forceReplacementGlyph('V');
+	// A forced replacement still starts a new font run with the same alias.
+	CHECK(width(normalSpec, -1, "AV") > kerned);
+	eTextPara::setReplacementFont("");
+
+	CHECK(renderer.AddFont(file, alias, 150, FT_LOAD_NO_HINTING) == alias);
+	CHECK(renderer.getFont(remapped, alias, 24) == 0);
+	CHECK(remapped && remapped->font.height == 36 && remapped->font.flags == FT_LOAD_NO_HINTING);
+	renderer.ClearFonts();
+	CHECK(renderer.getFont(repeated, alias, 24) == -1 && !repeated);
+	CHECK(renderer.AddFont(file, alias, 100) == alias);
+	CHECK(renderer.getFont(repeated, alias, 24) == 0);
+	CHECK(repeated && repeated->font.height == 24);
+}
+
+// A label keeps its laid-out paragraph across a skin change, which registers
+// the alias again or clears all fonts. Blitting it again must still use the
+// registration it was laid out with.
+void testFontRegistrationLifetime(Renderer&)
+{
+	auto& renderer = *fontRenderClass::getInstance();
+	const char* file = "data/fonts/LiberationSans-Regular.ttf";
+	const char* alias = "FrameFlowLifetime";
+	struct Restore
+	{
+		fontRenderClass& renderer;
+		const char* file;
+		~Restore()
+		{
+			renderer.ClearFonts();
+			renderer.AddFont(file, "Regular", 100);
+		}
+	} restore{renderer, file};
+	CHECK(renderer.AddFont(file, alias, 100) == alias);
+
+	const eSize size(160, 48);
+	auto draw = [&](eTextPara& paragraph) {
+		ePtr<gPixmap> target = new gPixmap(size, 32);
+		std::vector<unsigned int> pixels;
+		for (int y = 0; y < size.height(); ++y) {
+			auto* row = reinterpret_cast<unsigned int*>(static_cast<unsigned char*>(target->surface->data) + y * target->surface->stride);
+			std::fill_n(row, size.width(), 0xff000000 | BACKGROUND);
+		}
+		gDC dc(target);
+		dc.getClip() = gRegion(eRect(ePoint(0, 0), size));
+		paragraph.blit(dc, ePoint(0, 0), rgb(BACKGROUND), rgb(TEXT));
+		for (int y = 0; y < size.height(); ++y) {
+			auto* row = reinterpret_cast<unsigned int*>(static_cast<unsigned char*>(target->surface->data) + y * target->surface->stride);
+			for (int x = 0; x < size.width(); ++x)
+				pixels.push_back(row[x] & 0xffffff);
+		}
+		return pixels;
+	};
+	// Lays out and draws text in the current registration, which refills
+	// the FreeType caches and the heap the old registration used.
+	auto churn = [&](const char* face, int pointSize) {
+		gFont spec(face, pointSize);
+		ePtr<eTextPara> other = new eTextPara(eRect(ePoint(0, 0), size));
+		other->setFont(&spec);
+		other->renderString("Wg");
+		return draw(*other);
+	};
+
+	gFont spec(alias, 28);
+	ePtr<eTextPara> label = new eTextPara(eRect(ePoint(0, 0), size));
+	label->setFont(&spec);
+	label->renderString("MAW");
+	const auto expected = draw(*label);
+	CHECK(std::count(expected.begin(), expected.end(), BACKGROUND) < int(expected.size()) - 50);
+
+	CHECK(renderer.AddFont(file, alias, 150) == alias);
+	const auto rescaled = churn(alias, 28);
+	CHECK(draw(*label) == expected);
+	CHECK(churn(alias, 28) == rescaled);
+
+	renderer.ClearFonts();
+	CHECK(renderer.AddFont(file, "Regular", 100) == "Regular");
+	churn("Regular", 40);
+	CHECK(draw(*label) == expected);
+
+	// Releasing the last paragraph frees the old registrations.
+	label = nullptr;
+	CHECK(renderer.AddFont(file, alias, 100) == alias);
+	CHECK(churn(alias, 28) != rescaled);
+}
+#endif
+
 void testStaticPaint(Renderer& r)
 {
 	r.paintScreen(0);
@@ -1187,5 +1422,11 @@ int main(int argc, char** argv)
 	run("overlapping window animations", r, testOverlappingWindowAnimations);
 #endif
 	run("offset multi-rectangle clip preserves scaled blit bands", r, testClippedPaint);
+#ifdef FRAMEFLOW_TEXT
+	run("offset multi-rectangle text clip on GLES and software", r, testClippedText);
+	run("font wrappers preserve size, width, tabs and registration", r, testFontWrappers);
+	run("laid-out text survives font registration changes", r, testFontRegistrationLifetime);
+#endif
+	run("blits preserve filtering across draws, GL callbacks and texture replacement", r, testBlitTextureFiltering);
 	return s_failures ? 1 : 0;
 }
