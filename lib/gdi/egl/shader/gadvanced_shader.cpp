@@ -340,6 +340,7 @@ void gAdvancedShader::release(bool contextCurrent) {
 	m_vbo = 0;
 	m_program_id = 0;
 	m_uniforms.reset();
+	m_vertex_array.release(contextCurrent);
 }
 
 static int channelDistance(unsigned char a, unsigned char b) {
@@ -424,8 +425,9 @@ bool gAdvancedShader::init() {
 	glGenBuffers(1, &m_vbo);
 	glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6 * 2, nullptr, GL_DYNAMIC_DRAW);
-	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
-	glEnableVertexAttribArray(0);
+	// Attributes are set per draw, or recorded once in the vertex array. Never
+	// set them here: another shader's vertex array may be bound.
+	m_vertex_array.create([this] { setAttributes(); });
 
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -436,14 +438,22 @@ void gAdvancedShader::bind() {
 	glUseProgram(m_program_id);
 }
 
-void gAdvancedShader::bindVAO() {
+void gAdvancedShader::setAttributes() {
 	glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
 	glEnableVertexAttribArray(0);
 }
 
+void gAdvancedShader::bindVAO() {
+	if (m_vertex_array.bind())
+		glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+	else
+		setAttributes();
+}
+
 void gAdvancedShader::unbindVAO() {
-	glDisableVertexAttribArray(0);
+	if (!m_vertex_array.active())
+		glDisableVertexAttribArray(0);
 }
 
 void gAdvancedShader::setResolution(float width, float height) {
