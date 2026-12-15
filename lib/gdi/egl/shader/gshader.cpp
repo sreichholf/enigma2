@@ -103,6 +103,8 @@ void gShader::release(bool contextCurrent) {
 	m_colored_program_id = 0;
 	m_vbo_capacity_bytes = 0;
 	m_uniforms.reset();
+	m_vertex_array.release(contextCurrent);
+	m_colored_vertex_array.release(contextCurrent);
 }
 
 GLuint gShader::compileShader(GLenum type, const char* source) {
@@ -187,8 +189,10 @@ bool gShader::init() {
 	m_vbo_capacity_bytes = sizeof(float) * 6 * 2;
 	glBufferData(GL_ARRAY_BUFFER, m_vbo_capacity_bytes, nullptr, GL_DYNAMIC_DRAW);
 
-	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
-	glEnableVertexAttribArray(0);
+	// Attributes are set per draw, or recorded once in the vertex array. Never
+	// set them here: another shader's vertex array may be bound.
+	m_vertex_array.create([this] { setAttributes(); });
+	m_colored_vertex_array.create([this] { setColoredAttributes(); });
 
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -199,17 +203,25 @@ void gShader::bind() {
 	glUseProgram(m_program_id);
 }
 
-void gShader::bindVAO() {
+void gShader::setAttributes() {
 	glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
 	glEnableVertexAttribArray(0);
 }
 
-void gShader::unbindVAO() {
-	glDisableVertexAttribArray(0);
+void gShader::bindVAO() {
+	if (m_vertex_array.bind())
+		glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+	else
+		setAttributes();
 }
 
-void gShader::bindColoredVAO() {
+void gShader::unbindVAO() {
+	if (!m_vertex_array.active())
+		glDisableVertexAttribArray(0);
+}
+
+void gShader::setColoredAttributes() {
 	glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
 	glEnableVertexAttribArray(0);
@@ -217,7 +229,16 @@ void gShader::bindColoredVAO() {
 	glEnableVertexAttribArray(1);
 }
 
+void gShader::bindColoredVAO() {
+	if (m_colored_vertex_array.bind())
+		glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+	else
+		setColoredAttributes();
+}
+
 void gShader::unbindColoredVAO() {
+	if (m_colored_vertex_array.active())
+		return;
 	glDisableVertexAttribArray(1);
 	glDisableVertexAttribArray(0);
 }
