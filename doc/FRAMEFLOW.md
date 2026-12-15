@@ -419,6 +419,15 @@ and remaining uncertainty here. Hardware results are currently unverified.
   antialiased corner pixels differ by one level per channel, from varying
   interpolation over smaller triangles. Gradients and borders keep one
   full-area draw. Device fill-rate is unmeasured.
+  CPU time to submit the rounded list paint (median of 5 runs, llvmpipe with
+  rasterization deferred to the flush, one pinned core): `8.0-next` 163 µs,
+  plus shader-state and shader-uniforms 157 µs, plus one-pass corners 133 µs
+  on the preserved path; 169, 152 and 139 µs on the scene path. GL calls for
+  the same paint: 687, 321 and 160 (scene 856, 403 and 214). The 21 saved
+  draws cost about 0.6 to 1.1 µs each on this host. Frame time is dominated
+  by rasterization and did not change measurably. On a receiver, slower cores
+  and vendor drivers make each draw more expensive; `rect_us` and `round=`
+  in the `[e2egl:frame]` trace give the device figure.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
