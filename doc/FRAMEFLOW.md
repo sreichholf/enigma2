@@ -16,6 +16,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Single-rectangle clipping, selection gradient, selection command construction | Merged, [openatv/enigma2#4158](https://github.com/openatv/enigma2/pull/4158) |
 | GLES shader submission | Branch [perf/shader-state](https://github.com/sreichholf/enigma2/tree/perf/shader-state), PR pending |
 | Shader uniform cache, scene framebuffer queries, vertex array objects | Branch [perf/shader-uniforms](https://github.com/sreichholf/enigma2/tree/perf/shader-uniforms), PR pending (after perf/shader-state) |
+| Rounded rectangle corners in one pass | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -183,7 +184,8 @@ return to legacy cadence and full listbox captures.
 - [x] Use vertex array objects where available. Keep the GLES2 attribute path.
 - [ ] Track the bound framebuffer instead of querying it in `setGlScissor()` (30 queries per rounded list paint on the scene path).
 - [ ] Set texture filtering only when it changes (2 `glTexParameteri` per blit) and skip redundant scissor enables.
-- [ ] Draw rounded rectangles in fewer passes (36 draws for 8 rows) and without a vertex vector per shape.
+- [x] Draw rounded rectangle corners in one pass, without a vertex vector per shape (36 draws for 8 rows down to 16).
+- [ ] Batch rounded rectangles across shapes: rectangle parameters as vertex attributes, two draws per paint. Only if devices still show the cost.
 - [ ] Evaluate broader state caching and dependency-safe batching after profiling.
 - [ ] Measure blending, overdraw, pass switches and attachment discard where supported. Preserve platform workarounds.
 
@@ -313,19 +315,19 @@ Content paints, eight list rows each, on `perf/shader-uniforms`:
 | Path, unit | GL calls | Redundant | Draws | Queries and glGetError | Renderer allocations |
 | --- | --- | --- | --- | --- | --- |
 | Preserved, list repaint (solid) | 24 | 5 | 1 | 2 | 19 |
-| Preserved, rounded list repaint | 321 | 107 | 37 | 2 | 26 |
+| Preserved, rounded list repaint | 321 → 160 | 107 → 17 | 37 → 16 | 2 | 26 → 19 |
 | Preserved, icon list repaint | 190 | 78 | 10 | 2 | 38 |
 | Preserved, text list repaint | 49 | 6 | 2 | 7 | 75 |
-| Scene, rounded list repaint | 403 | 137 | 38 | 44 | 26 |
+| Scene, rounded list repaint | 403 → 214 | 137 → 47 | 38 → 17 | 44 → 14 | 26 → 19 |
 | Scene, icon list repaint | 280 | 130 | 11 | 23 | 38 |
 | Scene, text list repaint | 126 | 53 | 3 | 27 | 75 |
 
-7. Rounded rectangles (skinned lists and backgrounds, moderate risk) — 36
-   draws for eight rows, each binding program, VAO and buffer again, plus 28
-   redundant `glEnable(GL_SCISSOR_TEST)` and 8 `glBlendFuncSeparate`.
-   `drawRoundedSolidRect()` allocates a vertex vector per shape. On the scene
-   path `setGlScissor()` asks for the framebuffer binding on every call: 30
-   `glGetIntegerv` per paint.
+7. Rounded rectangles (skinned lists and backgrounds, moderate risk) — each
+   corner was a separate scissored draw: 36 draws for eight rows, with 28
+   redundant scissor enables and a vertex vector per shape. Done for solid
+   fills in one pass per rectangle (arrows in the table). Left: 8 redundant
+   `glBlendFuncSeparate` per paint, and on the scene path `setGlScissor()`
+   still asks for the framebuffer binding on every call for other draws.
 8. Blits (icons and pictures, low to moderate risk) — 2 `glTexParameteri`
    per blit set unchanged filtering, plus redundant texture binds, active
    texture and blend function. Each blit allocates two one-rectangle regions,
@@ -406,6 +408,17 @@ and remaining uncertainty here. Hardware results are currently unverified.
   Attributes are never set at init, where another shader's VAO may be bound;
   the GLES3 reinitialization pixel test caught that. Host profile: 8 to 17%
   fewer GL calls. The text vertex buffer rebuild path is untested.
+
+- Rounded corners in one pass (low to moderate, GLES; FrameFlow commit) —
+  solid rounded fills send the visible corner squares as geometry to the
+  advanced shader, one draw per rectangle, instead of one scissored full-area
+  draw per corner. The bands stay one basic-shader batch. Host profile: 50%
+  fewer GL calls per rounded list paint (47% on the scene path), 16 draws
+  instead of 37, no vertex allocation per shape. Full-frame comparison against
+  the previous version: identical on the preserved path; on the scene path 4
+  antialiased corner pixels differ by one level per channel, from varying
+  interpolation over smaller triangles. Gradients and borders keep one
+  full-area draw. Device fill-rate is unmeasured.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
