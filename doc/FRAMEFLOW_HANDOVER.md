@@ -49,7 +49,7 @@ BUILD_CHECK=1 GLES_CHECK=1 RENDER_CHECK=1 PROFILE=1 PROFILE_DIR=/some/dir sh tes
 
 Expect:
 - exit 0;
-- 24 `ok` lines: 12 renderer tests on each of the two paths;
+- 32 `ok` lines: 16 renderer tests on each of the two paths;
 - `GLES2/GLES3 shader output OK`;
 - `10000 in-place single rectangle clips: 0 allocations`.
 
@@ -126,35 +126,29 @@ Rounded corners pixel check:
 
 Device numbers: none yet. On receivers, the `[e2egl:frame]` trace logs `rect_us`, `round=`, `blit_us`, `text_us` and so on per frame.
 
-## Next step (agreed direction, not started)
+## Done since the first handover
 
-**Scene path per-opcode cost**, as its own commit on frameflow. The same paints cost 1.5–3× more GL calls on the scene path:
+- Scene framebuffer state across paint opcodes (`e1ba69e623`), with the `GEGLDC_CHECK_STATE` debug check. Scene paints: list 77 → 42, icons 280 → 209, text 126 → 67, rounded 214 → 178.
+- Paint clip reuse (`8628ccde6b`), text blit clip reuse (`cb43cd3a21`), font wrapper reuse (`bfb72f8b10`).
+- Font registration lifetime fix (`d2fd4e65b3`): laid-out text no longer reads a freed `fontListEntry` after an alias is re-registered or fonts are cleared.
+- Each change had an independent review with no correctness findings. Open diagnostic note: with the per-opcode error drain gone, an unchecked draw error is first logged at the next text atlas upload or text batch.
 
-| Paint | Preserved | Scene |
-| --- | --- | --- |
-| List | 24 | 77 |
-| Icons | 190 | 280 |
-| Text | 49 | 126 |
+## Proposed upstream split (not yet agreed)
 
-Causes:
-- `gEGLDC::exec` calls `bindSceneFramebuffer()` (`gegldc.cpp` ~2877) for every drawing opcode, and also for flush and animation start. Each call rebinds the same framebuffer and viewport: 13–22 redundant pairs per paint.
-- `ensureSceneFramebufferObject()` (~2695) keeps a `glGetError` drain on its early-return path, which runs per opcode (14–27 per paint). It was kept on purpose: later `glGetError` checks expect earlier errors to be cleared.
-  - Before removing it, review the consumers: the drains at ~2348, ~3059 and ~3982, the text render failure path, and frame copy failure handling.
-  - The renderer test fault injection (`glCopyTexSubImage2D` and `glGetError` overrides in `tests/frameflow/renderer.cpp`) covers the frame copy failure case.
-- `setGlScissor()` (~1377) calls `currentFramebufferIsScene()` (~2621), which runs `glGetIntegerv(GL_FRAMEBUFFER_BINDING)` per scissor. Track the bound framebuffer in gEGLDC state instead. Every path that binds a framebuffer must update that state: snapshots, captures, window animations, text atlas, and context loss/reinit.
+Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
+- A, shader state: VBO binds and sampler units, uniform cache, VAOs, one-pass rounded corners.
+- B, scene framebuffer: scene FBO queries, scene state reuse with the debug check.
+- C, render allocations: paint clip, text clip, font wrappers, font lifetime fix.
 
-Risk: moderate. The scene path is shared by window animations and OSD scaling. Both renderer variants and the OSD/context failure tests exercise it.
+## Remaining roadmap
 
-## After that (from the roadmap)
-
-1. **Clip scratch region**: fill, rectangle and blit each allocate 2 one-rect regions, at `exec` (~4886/4906/4960) and in `executeFill` :1789, `executeRectangle` :1806 and `executeBlit` :2095. `setClip` adds 1 more at `grc.cpp:1425`. Reuse one scratch `gRegion` with in-place `&= eRect`. Low risk.
-2. **State cleanups**:
+1. **State cleanups**:
    - 2 `glTexParameteri` per blit;
    - redundant `glBlendFuncSeparate` (8 per rounded paint);
    - redundant `glDisable(GL_BLEND)` and `glActiveTexture`.
-   Best done with the framebuffer state tracking above.
-3. **Text layout allocations**: 7 per `renderText`, including a new `Font` per call from `fontRenderClass::getFont` (`font.cpp:306`), and 3 regions in `eTextPara::blit` (`font.cpp:1175`–`1177`).
-4. **Batch rounded rectangles across shapes**, with rect parameters as vertex attributes. Only if devices still show the cost.
+2. **Text layout allocations**: the paragraph and its two layout buffers, three allocations per label.
+3. **Batch rounded rectangles across shapes**, with rect parameters as vertex attributes. Only if devices still show the cost.
+4. **Device verification** of every change above on receivers; all numbers so far are host llvmpipe.
 5. **Gotchas from the VAO work**:
    - Never set vertex attributes in a shader `init()`: another shader's VAO may be bound. The GLES3 re-init pixel test caught this.
    - In `run.sh`, `render()` clobbers the shell variable `out`.
