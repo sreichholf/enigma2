@@ -7,12 +7,17 @@
 #include <GLES2/gl2ext.h>
 #endif
 #include <lib/gdi/egl/shader/guniform_cache.h>
+#include <lib/gdi/egl/shader/gvertex_array.h>
 #include <stddef.h>
 
 class gShader {
 private:
 	GLuint m_program_id;
 	gUniformCache m_uniforms;
+	gVertexArray m_vertex_array;
+	gVertexArray m_colored_vertex_array;
+	void setAttributes();
+	void setColoredAttributes();
 	GLuint m_colored_program_id;
 	GLuint m_vbo;
 	size_t m_vbo_capacity_bytes;
