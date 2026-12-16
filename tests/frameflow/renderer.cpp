@@ -15,6 +15,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <algorithm>
 #include <dlfcn.h>
 #include <functional>
@@ -1509,6 +1510,10 @@ void dumpSites(const char* scenario)
 // Runs a scenario: warmup units first, then measured ones.
 template <typename F> void scenario(const char* name, int warmup, int measured, F&& unit)
 {
+	// FRAMEFLOW_SCENARIO=<text> runs only the scenarios whose name contains it.
+	const char* only = getenv("FRAMEFLOW_SCENARIO");
+	if (only && !std::strstr(name, only))
+		return;
 	s_scenarios.push_back({name});
 	Scenario& current = s_scenarios.back();
 	for (int i = 0; i < warmup; ++i)
