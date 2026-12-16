@@ -157,7 +157,7 @@ return to legacy cadence and full listbox captures.
 - [x] Keep font registrations alive while laid-out text still uses them.
 - [x] Reuse the decoded text and glyph storage for warm labels. Timing shows no measurable gain; candidate to drop.
 - [ ] Key the glyph atlas by font, size, glyph index and border instead of hashing each glyph's pixels per draw.
-- [ ] Cache stroked border glyphs instead of stroking on every layout.
+- [ ] Cache rasterized fill and stroked border glyphs per font wrapper instead of on every layout.
 - [ ] Measure ellipsis from one layout instead of laying the string out per shortening step.
 - [ ] Then measure a cache of laid-out paragraphs for unchanged text (infobar reshow, list moves).
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
@@ -459,6 +459,37 @@ Callgrind attributes the text cost as follows:
   shortening step. In the channel list this costs more than the layout.
 - One text batch draw per flush, then plain layout (cache lookups, shaping)
   at 10–20% of text cost for unbordered text.
+
+#### Text plan
+
+Agreed from the text timing. One commit per step, each timed with `TIME=1`
+before and after and checked for identical readbacks.
+
+1. **Atlas keys without pixel hashing.** A glyph bitmap depends only on its
+   font registration (which fixes the render flags), pixel width and height,
+   glyph index, its source (FreeType bitmap cache, rasterized fill or stroked
+   border) and the border width. Pack these into the 64-bit atlas key, with
+   a serial per registration so a replaced or freed registration can never
+   alias another. Keys that do not fit fall back to the pixel hash, so the
+   key stays exact.
+2. **Cache bordered glyphs in the font layer (option A).** Each `Font`
+   wrapper keeps its rasterized fill and stroked border bitmaps per glyph
+   index and border width; glyphs share them instead of owning copies. The
+   wrapper cache bounds the memory, and wrapper lifetime already covers
+   glyphs that still use them. Works for every device context. Rejected
+   option B, the atlas as the only bitmap store with lazily stroked glyphs:
+   it couples layout to the GLES renderer, still needs bitmaps for software
+   drawing and stroked metrics for layout, and atlas eviction strokes again.
+3. **Ellipsis from one layout.** Lay the string out once; if it fits, draw
+   that paragraph. Otherwise find the cut from glyph positions and clusters
+   (`glyphClusters`) and the ellipsis width, lay out "prefix…" once and
+   step back a cluster if shaping or kerning makes it too wide. RTL and
+   mixed text cut in logical order through the cluster mapping. Open:
+   longest fitting prefix (can differ from today, whose shrink-only loop may
+   stop short) or exactly today's cut.
+4. **Measure again**, then decide on caching laid-out paragraphs for
+   unchanged text (infobar reshow, list moves).
+5. **Receiver timing** of the same scenes through TestLab.
 
 ### Evidence log
 
