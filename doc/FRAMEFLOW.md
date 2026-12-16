@@ -24,6 +24,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Font registrations kept alive while laid-out text uses them | FrameFlow commit, to split into a PR with the font wrappers |
 | Reuse of blit texture filters | FrameFlow commit, to split into a PR |
 | Reuse of text layout buffers | FrameFlow commit, to split into a PR |
+| Glyph atlas keys from glyph identity | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -156,7 +157,7 @@ return to legacy cadence and full listbox captures.
 - [x] Reuse `Font` wrappers across compatible font lookups.
 - [x] Keep font registrations alive while laid-out text still uses them.
 - [x] Reuse the decoded text and glyph storage for warm labels. Timing shows no measurable gain; candidate to drop.
-- [ ] Key the glyph atlas by font, size, glyph index and border instead of hashing each glyph's pixels per draw.
+- [x] Key the glyph atlas by font, size, glyph index and border instead of hashing each glyph's pixels per draw.
 - [ ] Cache rasterized fill and stroked border glyphs per font wrapper instead of on every layout.
 - [ ] Measure ellipsis from one layout instead of laying the string out per shortening step.
 - [ ] Then measure a cache of laid-out paragraphs for unchanged text (infobar reshow, list moves).
@@ -460,6 +461,21 @@ Callgrind attributes the text cost as follows:
 - One text batch draw per flush, then plain layout (cache lookups, shaping)
   at 10–20% of text cost for unbordered text.
 
+Glyph atlas keys from glyph identity (`19f428653c`), paint µs, pixel hash →
+identity key, median of 3 rounds:
+
+| Scene | Preserved | Scene path |
+| --- | ---: | ---: |
+| Event description | 1,821 → 1,275 (−30%) | 2,471 → 1,983 (−20%) |
+| Channel list page | 1,039 → 790 (−24%) | 1,518 → 1,304 (−14%) |
+| EPG list page | 725 → 610 (−16%) | 1,244 → 1,165 (−6%) |
+| Arabic list page | 1,141 → 1,014 (−11%) | 1,660 → 1,449 (−13%) |
+| Infobar zap | 1,449 → 1,407 (−3%) | 2,031 → 1,847 (−9%) |
+| Channel list move | 457 → 401 | 852 → 846 |
+
+Layout-only times are unchanged, as expected. The infobar gains least
+because its border stroking (plan step 2) dominates.
+
 #### Text plan
 
 Agreed from the text timing. One commit per step, each timed with `TIME=1`
@@ -495,6 +511,19 @@ before and after and checked for identical readbacks.
 
 Record revision, change, risk, affected paths, checks, before/after metrics
 and remaining uncertainty here. Hardware results are currently unverified.
+
+- Glyph atlas keys (low, GLES text; `19f428653c`) — `eTextPara::blit` passes
+  a key built from the registration serial, pixel width and height, glyph
+  index, bitmap source and border width; `renderGlyph` hashes the pixels only
+  for a zero key. Registration serials are never reused, so a replaced or
+  freed registration cannot alias another. Values outside the packed ranges
+  fall back to the pixel hash, and hashed keys clear the identity bit. All
+  107 readbacks of both renderer paths, including the new TV text scenes,
+  matched the previous build byte for byte. A new test draws one glyph in two
+  faces, two sizes and with a border; dropping the registration and size from
+  the key makes it fail. All 40 renderer cases, the syntax configurations and
+  both GLES shader variants passed. Text paints fell 3–30% on the host;
+  receiver timing remains unverified.
 
 - Recorder (moderate, TestLab builds only) — the producer stamps the occupied
   gRC queue slot under its existing lock. The consumer samples after unlock

@@ -49,7 +49,7 @@ BUILD_CHECK=1 GLES_CHECK=1 RENDER_CHECK=1 PROFILE=1 PROFILE_DIR=/some/dir sh tes
 
 Expect:
 - exit 0;
-- 36 `ok` lines with the text dependencies installed, 18 renderer tests per path;
+- 40 `ok` lines with the text dependencies installed, 20 renderer tests per path;
 - `GLES2/GLES3 shader output OK`;
 - `10000 in-place single rectangle clips: 0 allocations`.
 
@@ -94,7 +94,7 @@ Techniques used before, not committed:
   - Each paint: 20 warmup plus 1000 measured, timed with `CLOCK_THREAD_CPUTIME_ID` around the paint (submission only), then `glFinish`, then `flush`. Report medians.
   - Run with `LP_NUM_THREADS=0 taskset -c 0`, 5 interleaved rounds.
   - Host numbers are noisy at about ±20 µs.
-- **Pixel equality**: temporarily dump `Screen::pixels` from a test via an env var. Build before and after, then `cmp` the dumps.
+- **Pixel equality**: run RENDER_CHECK with `FRAMEFLOW_DUMP=<file>` on both builds, then `cmp` the files (every readback is appended).
 
 ## Measured so far (host, llvmpipe)
 
@@ -148,7 +148,7 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
    - redundant `glBlendFuncSeparate` (8 per rounded paint);
    - redundant `glDisable(GL_BLEND)` and `glActiveTexture`.
 2. **Text CPU time**: follow "Text plan" in FRAMEFLOW.md (agreed; stroke cache is option A). Timing in "Text CPU time in TV scenes"; `TIME=1`, `FRAMEFLOW_SCENARIO`. In this order:
-   - key the glyph atlas by font, size, glyph index and border instead of an FNV hash over each glyph's pixels per draw (`hashGlyphMask`, `renderGlyph`);
+   - done: glyph atlas keys from glyph identity (`19f428653c`), text paints 3–30% faster on the host;
    - cache stroked border glyphs (`fontRenderClass::getGlyphImage` strokes on every layout);
    - measure ellipsis from one layout (`shortenWithEllipsis` in `grc.cpp` lays the string out per step);
    - then measure a cache of laid-out paragraphs for unchanged text.
