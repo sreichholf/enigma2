@@ -76,7 +76,15 @@ render() {
 	compile -w -include climits -DDEBUG -DHAVE_EGL -DHAVE_GLES3 $(pkg-config --cflags x11) "$@" $renderer "$out.clock.o" \
 		$text -o "$out" -ldl -lEGL -lGLESv2 -lX11 $(pkg-config --libs sigc++-2.0 freetype2) -lpthread
 }
+# FRAMEFLOW_DISPLAY=:0 runs the renderer stages on that X display and its
+# GPU driver instead of a private Xvfb with Mesa's software rasterizer.
+software=1
+[ -z "${FRAMEFLOW_DISPLAY:-}" ] || software=0
 startXvfb() {
+	if [ -n "${FRAMEFLOW_DISPLAY:-}" ]; then
+		echo "${FRAMEFLOW_DISPLAY#:}" > "$build/display"
+		return 0
+	fi
 	[ -z "$xvfb" ] || return 0
 	Xvfb -displayfd 3 -screen 0 1280x720x24 -nolisten tcp 3>"$build/display" 2>/dev/null &
 	xvfb=$!
@@ -94,7 +102,7 @@ if [ "${RENDER_CHECK:-0}" = 1 ]; then
 		# Mesa warns that Xvfb has no DRI3; keep everything else.
 		status=0
 		# Each test also arms its own 60 s watchdog.
-		DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DIR="$build" \
+		DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=$software MESA_SHADER_CACHE_DIR="$build" \
 			timeout 600 "$build/renderer-$variant" 2>"$build/stderr" || status=$?
 		grep -v "DRI3" "$build/stderr" >&2 || true
 		[ "$status" = 0 ]
@@ -119,7 +127,7 @@ if [ "${PROFILE:-0}" = 1 ]; then
 			run="apitrace trace -a egl -o $profile/$variant.trace $run"
 			dump="$profile/$variant.dump"
 		fi
-		DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DIR="$build" \
+		DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=$software MESA_SHADER_CACHE_DIR="$build" \
 			timeout 600 $run 2>"$build/stderr" | grep -v "^apitrace:"
 		grep -v "DRI3\|^apitrace:" "$build/stderr" >&2 || true
 		[ -z "$dump" ] || apitrace dump -v --color=never "$profile/$variant.trace" > "$dump"
@@ -139,7 +147,7 @@ if [ "${TIME:-0}" = 1 ]; then
 	startXvfb
 	for round in $(seq "${TIME_ROUNDS:-5}"); do
 		for variant in preserved scene; do
-			DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 MESA_SHADER_CACHE_DIR="$build" \
+			DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=$software LP_NUM_THREADS=2 MESA_SHADER_CACHE_DIR="$build" \
 				timeout 600 "$timing/time-$variant" --profile /dev/null 2>"$build/stderr" | grep '^time' \
 				> "$timing/time-$variant-$round.tsv"
 			grep -v "DRI3" "$build/stderr" >&2 || true

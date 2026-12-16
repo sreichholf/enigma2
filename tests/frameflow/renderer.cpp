@@ -1927,6 +1927,8 @@ int main(int argc, char** argv)
 		return 1;
 	}
 	alarm(0);
+	// Name the GL driver: software runs and GPU runs time very differently.
+	std::fprintf(stderr, "GL renderer: %s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
 #ifdef FRAMEFLOW_TEXT
 	// Fonts from the checkout; the renderer test only needs one face.
 	new fontRenderClass;
