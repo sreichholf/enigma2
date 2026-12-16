@@ -492,6 +492,37 @@ after, median of 3 rounds:
 Scenes without bordered text do not use the changed code; their changes are
 noise (the scene path's text-free runs were 5–15% slower in the same round).
 
+#### 8.0-next against the current tip
+
+Upstream `8.0-next` (`a83437e557`) against the tip after the bordered glyph
+cache (`c06c30400a`), both built from this harness (the baseline copy stubs
+the newer test APIs). Five rounds, base and tip interleaved per round and
+path, main thread CPU µs per unit, median of rounds (min–max in
+`timing.py`). Host noise is about ±5–10%.
+
+| Scene | Preserved | Scene path |
+| --- | ---: | ---: |
+| Infobar zap | 1,422 → 589 (−59%) | 1,967 → 1,032 (−48%) |
+| Infobar reshow | 1,673 → 560 (−67%) | 2,112 → 1,023 (−52%) |
+| Infobar layout only | 629 → 49 | 732 → 33 |
+| Event description | 1,669 → 1,264 (−24%) | 2,367 → 1,885 (−20%) |
+| Arabic list page | 1,115 → 960 (−14%) | 1,598 → 1,453 (−9%) |
+| EPG list page | 721 → 621 (−14%) | 1,225 → 1,093 (−11%) |
+| Channel list page | 941 → 821 (−13%) | 1,424 → 1,310 (−8%) |
+| Channel list move | 433 → 393 (−9%) | 817 → 827 |
+| Rounded list repaint | 513 → 421 (−18%) | 897 → 841 (−6%) |
+| Text list repaint | 431 → 385 (−11%) | 841 → 791 (−6%) |
+| Static full repaint | 321 → 309 | 768 → 812 |
+| Blit list repaint | 411 → 389 | 779 → 828 |
+| Glide, repeat and fade frames | 221–471 → 234–467 | 244–911 → 237–893 |
+
+Text-free variants and frame-only scenarios are within noise. Most of
+the per-frame GL savings (uniform cache, VAOs, state reuse) are spent on
+llvmpipe's threads, which this CPU time leaves out; the draw call counts in
+the host profile cover them. Arabic layout-only reads 160 → 233 µs on both
+paths, but its rounds are bimodal with equal minimums (156 µs) and its
+paint is faster, so it is not counted as a regression.
+
 #### Text plan
 
 Agreed from the text timing. One commit per step, each timed with `TIME=1`
