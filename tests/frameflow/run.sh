@@ -126,3 +126,24 @@ if [ "${PROFILE:-0}" = 1 ]; then
 		python3 -B tests/frameflow/profile.py "$profile/profile-$variant" "$profile/sites-$variant.tsv" $dump
 	done
 fi
+if [ "${TIME:-0}" = 1 ]; then
+	# CPU time per warm unit of the calling thread on both paths, median of
+	# TIME_ROUNDS runs. llvmpipe rasterizes on its own threads, so pixel
+	# filling is left out. TIME_DIR keeps the per-round results.
+	timing=${TIME_DIR:-$build}
+	mkdir -p "$timing"
+	render "$timing/time-preserved" -DFRAMEFLOW_TIME &
+	preserved=$!
+	render "$timing/time-scene" -DFRAMEFLOW_TIME -DHAVE_LIBSDL $(pkg-config --cflags sdl2)
+	wait "$preserved"
+	startXvfb
+	for round in $(seq "${TIME_ROUNDS:-5}"); do
+		for variant in preserved scene; do
+			DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 MESA_SHADER_CACHE_DIR="$build" \
+				timeout 600 "$timing/time-$variant" --profile /dev/null 2>"$build/stderr" | grep '^time' \
+				> "$timing/time-$variant-$round.tsv"
+			grep -v "DRI3" "$build/stderr" >&2 || true
+		done
+	done
+	python3 -B tests/frameflow/timing.py "$timing"
+fi
