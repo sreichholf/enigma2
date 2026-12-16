@@ -609,6 +609,30 @@ zero text and fill batches. The measured fill draw count therefore stays
 constant when text is enabled in these workloads. The channel list spent
 more sampled CPU under ellipsis and glyph drawing.
 
+###### Interleaved ellipsis timing
+
+The two preserved-path builds differed only in the ellipsis fix in
+`grc.cpp`. Both ran on Iris Xe on display `:1` with the same compiler,
+dependencies and temporary timing harness. Seven measured pairs alternated
+which binary ran first after a discarded warm-up pair. Each process took
+300 timed paints per workload after 20 warm-up paints. Alongside the TV
+scenes, the harness drew the failing Bold 28 label in a 719 px box. The
+old build returned the 703 px prefix. The corrected build returned the
+719 px prefix, including the additional `a`.
+
+| Workload | Before, µs (range) | Corrected, µs (range) | Median paired change (range) |
+| --- | ---: | ---: | ---: |
+| Channel list page | 422.2 (395.7–619.1) | 402.7 (383.1–534.1) | −1.8% (−32.9% to +1.8%) |
+| Infobar zap | 293.1 (275.3–427.5) | 294.5 (280.5–407.2) | −0.8% (−16.8% to +29.7%) |
+| Tabbed ellipsis paint | 184.3 (172.6–273.0) | 289.5 (233.3–366.3) | +53.7% (+31.1% to +64.8%) |
+
+The CPU columns report medians and ranges of the seven process medians.
+The paired column compares each corrected run with its paired pre-fix run.
+The earlier channel-list slowdown did not reproduce. Neither TV workload
+showed a consistent slowdown. The tabbed paint was slower in all seven
+pairs, by a median of 95.6 µs. That synthetic paint exercises the exact
+search and draws the longer, correct result.
+
 #### 8.0-next against the current tip
 
 Upstream `8.0-next` (`a83437e557`) against the tip after the bordered glyph
@@ -743,8 +767,9 @@ and remaining uncertainty here. Receiver results are currently unverified.
   The isolated Iris Xe channel-list rerun retained 4,008 timed samples.
   Ellipsis accounted for 1,183 (30%) and glyph drawing for 616 (15%),
   versus 29% and 17% before the fix. The single profiled median moved
-  from 409.4 to 468.9 µs in separate runs. Use interleaved timing before
-  attributing that difference to the fix.
+  from 409.4 to 468.9 µs in separate runs. Seven interleaved pairs did
+  not reproduce the channel-list slowdown. The tabbed regression workload
+  paid a median 95.6 µs extra per paint with the corrected build.
 
 - Ellipsis from one layout (moderate, shared; `6c4266c88c`) —
   `shortenWithEllipsis` lays the text out once and, if it fits, renderText
