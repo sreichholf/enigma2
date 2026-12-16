@@ -542,6 +542,39 @@ the host profile cover them. Arabic layout-only reads 160 → 233 µs on both
 paths, but its rounds are bimodal with equal minimums (156 µs) and its
 paint is faster, so it is not counted as a regression.
 
+#### Text drawing profile
+
+Callgrind of the preserved timing build at `8b9263c8b9` (main thread and
+llvmpipe together; instruction counts, all three variants of each scene).
+Channel list page, 7,488 labels and 59,176 drawn glyphs:
+
+| Part | Instructions | Share of `renderText` |
+| --- | ---: | ---: |
+| `renderText` in `gDC::exec` | 233 M | 100% |
+| Layout of labels (full lines, plain labels) | about 100 M | 43% |
+| Ellipsis extra (364 cut labels: "…" box, 2 layouts each) | about 37 M | 16% |
+| `eTextPara::blit` | 60 M | 26% |
+| of it `renderGlyph` (clip, quad, batch bounds) | 34 M | 15% |
+| of it `FTC_SBitCache_Lookup` per drawn glyph | 12 M | 5% |
+| Text batch draws in llvmpipe (`drawBatchChecked`) | 112 M | outside, driver |
+
+Per drawn glyph `blit` costs about 1,000 instructions: ~570 in
+`renderGlyph`, ~200 for the FreeType bitmap lookup the atlas usually makes
+unnecessary, and a stack `gPixmap` per glyph. In the infobar `blit` is only
+26 M against 588 M for the picture blits of the same paints. The text
+draw calls cost llvmpipe about 400 K instructions each on the main thread
+(vertex processing and binning), which a receiver GPU does differently, so
+this part says nothing about receivers.
+
+Possible trims, each a few percent of host text cost:
+
+- GLES: look the glyph up in the atlas by key before fetching its bitmap,
+  placing it from the glyph's layout box; fetch only on a miss (−5%).
+- `renderGlyph`: skip per-rectangle clipping when one clip rectangle
+  contains the glyph.
+- Ellipsis: keep the "…" box per font wrapper instead of laying it out
+  per cut label.
+
 #### Text plan
 
 Agreed from the text timing. One commit per step, each timed with `TIME=1`
@@ -578,9 +611,10 @@ before and after and checked for identical readbacks.
    marking, a memory bound, and copies of paragraphs that `renderText`
    realigns and offsets in place, plus another owner of shared glyph images.
    Revisit only if receiver timing shows layout far heavier than on the host.
-4a. **Profile text drawing.** Most remaining text cost is drawing, not
-   layout (infobar reshow: about 210 µs of text, 27 µs of it layout):
-   `eTextPara::blit`, `renderGlyph`, atlas lookup, vertices and clipping.
+4a. **Profile text drawing** (done, see "Text drawing profile"). Our own
+   drawing code is about 1,000 instructions per glyph; most remaining
+   host text cost is layout and llvmpipe processing the text draws.
+   Candidate trims are small; none is started.
 5. **Receiver timing** of the same scenes through TestLab.
 
 ### Evidence log
