@@ -162,7 +162,8 @@ return to legacy cadence and full listbox captures.
 - [x] Key the glyph atlas by font, size, glyph index and border instead of hashing each glyph's pixels per draw.
 - [x] Cache rasterized fill and stroked border glyphs per font wrapper instead of on every layout.
 - [x] Measure ellipsis from one layout instead of laying the string out per shortening step.
-- [ ] Then measure a cache of laid-out paragraphs for unchanged text (infobar reshow, list moves).
+- [ ] ~~Cache laid-out paragraphs for unchanged text.~~ Dropped: layout is at most 2–5% of those paints.
+- [ ] Profile the text drawing path (`eTextPara::blit`, `renderGlyph`), now most of the remaining text cost.
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
 
@@ -568,8 +569,18 @@ before and after and checked for identical readbacks.
    make the estimate wrong. Chosen: the longest fitting prefix (today's
    shrink-only loop could stop short). Mixed-direction text, whose logical
    prefixes are not contiguous in the full layout, is binary searched.
-4. **Measure again**, then decide on caching laid-out paragraphs for
-   unchanged text (infobar reshow, list moves).
+4. ~~**Cache laid-out paragraphs** for unchanged text.~~ Dropped after
+   measuring. Layout-only time bounds the gain: infobar reshow about 27 of
+   590 µs (5%), channel list move 6–10 of 400 µs (2%); zaps and new pages
+   bring new text and would miss. The bordered glyph cache already removed
+   the expensive part of re-laying out unchanged text. A cache would need a
+   key over text, registration, size, tab width, flags, border, width and
+   marking, a memory bound, and copies of paragraphs that `renderText`
+   realigns and offsets in place, plus another owner of shared glyph images.
+   Revisit only if receiver timing shows layout far heavier than on the host.
+4a. **Profile text drawing.** Most remaining text cost is drawing, not
+   layout (infobar reshow: about 210 µs of text, 27 µs of it layout):
+   `eTextPara::blit`, `renderGlyph`, atlas lookup, vertices and clipping.
 5. **Receiver timing** of the same scenes through TestLab.
 
 ### Evidence log
