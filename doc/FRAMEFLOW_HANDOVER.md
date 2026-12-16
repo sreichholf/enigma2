@@ -147,7 +147,12 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
 1. **State cleanups**:
    - redundant `glBlendFuncSeparate` (8 per rounded paint);
    - redundant `glDisable(GL_BLEND)` and `glActiveTexture`.
-2. **Text layout allocations**: one paragraph allocation per warm label. Larger and shaped inputs can still allocate layout storage.
+2. **Text CPU time** (see "Text CPU time in TV scenes" in FRAMEFLOW.md; `TIME=1`, `FRAMEFLOW_SCENARIO`), in this order:
+   - key the glyph atlas by font, size, glyph index and border instead of an FNV hash over each glyph's pixels per draw (`hashGlyphMask`, `renderGlyph`);
+   - cache stroked border glyphs (`fontRenderClass::getGlyphImage` strokes on every layout);
+   - measure ellipsis from one layout (`shortenWithEllipsis` in `grc.cpp` lays the string out per step);
+   - then measure a cache of laid-out paragraphs for unchanged text.
+   Text layout buffer reuse (`b2464f9054`) showed no measurable gain; candidate to drop.
 3. **Batch rounded rectangles across shapes**, with rect parameters as vertex attributes. Only if devices still show the cost.
 4. **Device verification** of every change above on receivers; all numbers so far are host llvmpipe.
 5. **Gotchas from the VAO work**:

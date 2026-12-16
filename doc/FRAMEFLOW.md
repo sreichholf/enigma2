@@ -155,7 +155,11 @@ return to legacy cadence and full listbox captures.
 - [x] Reuse the text blit clip across labels and glyph passes.
 - [x] Reuse `Font` wrappers across compatible font lookups.
 - [x] Keep font registrations alive while laid-out text still uses them.
-- [x] Reuse the decoded text and glyph storage for warm labels.
+- [x] Reuse the decoded text and glyph storage for warm labels. Timing shows no measurable gain; candidate to drop.
+- [ ] Key the glyph atlas by font, size, glyph index and border instead of hashing each glyph's pixels per draw.
+- [ ] Cache stroked border glyphs instead of stroking on every layout.
+- [ ] Measure ellipsis from one layout instead of laying the string out per shortening step.
+- [ ] Then measure a cache of laid-out paragraphs for unchanged text (infobar reshow, list moves).
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
 
