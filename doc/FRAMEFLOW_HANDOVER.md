@@ -49,7 +49,7 @@ BUILD_CHECK=1 GLES_CHECK=1 RENDER_CHECK=1 PROFILE=1 PROFILE_DIR=/some/dir sh tes
 
 Expect:
 - exit 0;
-- 40 `ok` lines with the text dependencies installed, 20 renderer tests per path;
+- 42 `ok` lines with the text dependencies installed, 21 renderer tests per path;
 - `GLES2/GLES3 shader output OK`;
 - `10000 in-place single rectangle clips: 0 allocations`.
 
@@ -150,8 +150,8 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
 2. **Text CPU time**: follow "Text plan" in FRAMEFLOW.md (agreed; stroke cache is option A). Timing in "Text CPU time in TV scenes", upstream comparison in "8.0-next against the current tip" (baseline needs the harness stubbed for newer APIs); `TIME=1`, `FRAMEFLOW_SCENARIO`. In this order:
    - done: glyph atlas keys from glyph identity (`19f428653c`), text paints 3–30% faster on the host;
    - done: bordered glyph bitmaps cached per font wrapper (`899073c214`), infobar paints 39–61% faster on the host;
-   - next: ellipsis from one layout (`shortenWithEllipsis` in `grc.cpp` lays the string out per step); the user still has to choose longest-fit or today's exact cut;
-   - then measure a cache of laid-out paragraphs for unchanged text.
+   - done: ellipsis from one layout, longest fitting prefix (`6c4266c88c`), ellipsized list paints 8–15% faster on the host;
+   - next: measure a cache of laid-out paragraphs for unchanged text (plan step 4).
 3. **Batch rounded rectangles across shapes**, with rect parameters as vertex attributes. Only if devices still show the cost.
 4. **Device verification** of every change above on receivers; all numbers so far are host llvmpipe.
 5. **Gotchas from the VAO work**:

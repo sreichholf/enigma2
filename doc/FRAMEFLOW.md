@@ -26,6 +26,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Reuse of text layout buffers | Dropped (`287fe3854b`): no measurable gain in timing |
 | Glyph atlas keys from glyph identity | FrameFlow commit, to split into a PR |
 | Bordered glyph bitmaps cached per font wrapper | FrameFlow commit, to split into a PR |
+| Ellipsis from one layout, longest fitting prefix | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -160,7 +161,7 @@ return to legacy cadence and full listbox captures.
 - [ ] ~~Reuse the decoded text and glyph storage for warm labels.~~ Dropped: timing showed no measurable gain.
 - [x] Key the glyph atlas by font, size, glyph index and border instead of hashing each glyph's pixels per draw.
 - [x] Cache rasterized fill and stroked border glyphs per font wrapper instead of on every layout.
-- [ ] Measure ellipsis from one layout instead of laying the string out per shortening step.
+- [x] Measure ellipsis from one layout instead of laying the string out per shortening step.
 - [ ] Then measure a cache of laid-out paragraphs for unchanged text (infobar reshow, list moves).
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
@@ -492,6 +493,23 @@ after, median of 3 rounds:
 Scenes without bordered text do not use the changed code; their changes are
 noise (the scene path's text-free runs were 5–15% slower in the same round).
 
+Ellipsis from one layout (`6c4266c88c`), paint µs, before → after, median of
+5 interleaved rounds:
+
+| Scene | Preserved | Scene path |
+| --- | ---: | ---: |
+| Channel list page (48 labels, ellipsis) | 856 → 756 (−12%) | 1,341 → 1,213 (−10%) |
+| Arabic list page (ellipsis, RTL) | 1,031 → 875 (−15%) | 1,528 → 1,404 (−8%) |
+| EPG list page | 674 → 608 (−10%) | 1,113 → 1,122 |
+| Channel list move | 414 → 402 | 842 → 833 |
+
+This host was noisier than in earlier rounds: unchanged scenes moved by up
+to ±8% (scene path rounded list 839 → 901, description 1,279 → 1,351 on the
+preserved path). Layout-only variants do not ellipsize and moved within the
+same noise. All 52 earlier preserved-path readbacks stayed byte-identical: the cuts in the
+TV scenes did not change, longest fit only differs where the old
+proportional guess started too short.
+
 #### 8.0-next against the current tip
 
 Upstream `8.0-next` (`a83437e557`) against the tip after the bordered glyph
@@ -543,13 +561,13 @@ before and after and checked for identical readbacks.
    option B, the atlas as the only bitmap store with lazily stroked glyphs:
    it couples layout to the GLES renderer, still needs bitmaps for software
    drawing and stroked metrics for layout, and atlas eviction strokes again.
-3. **Ellipsis from one layout.** Lay the string out once; if it fits, draw
-   that paragraph. Otherwise find the cut from glyph positions and clusters
-   (`glyphClusters`) and the ellipsis width, lay out "prefix…" once and
-   step back a cluster if shaping or kerning makes it too wide. RTL and
-   mixed text cut in logical order through the cluster mapping. Open:
-   longest fitting prefix (can differ from today, whose shrink-only loop may
-   stop short) or exactly today's cut.
+3. **Ellipsis from one layout** (done, `6c4266c88c`). Lay the string out
+   once; if it fits, draw that paragraph. Otherwise estimate every logical
+   prefix's width from the full layout's pen positions, lay out the longest
+   estimated "prefix…" and step by character while shaping, kerning or tabs
+   make the estimate wrong. Chosen: the longest fitting prefix (today's
+   shrink-only loop could stop short). Mixed-direction text, whose logical
+   prefixes are not contiguous in the full layout, is binary searched.
 4. **Measure again**, then decide on caching laid-out paragraphs for
    unchanged text (infobar reshow, list moves).
 5. **Receiver timing** of the same scenes through TestLab.
@@ -559,6 +577,25 @@ before and after and checked for identical readbacks.
 Record revision, change, risk, affected paths, checks, before/after metrics
 and remaining uncertainty here. Hardware results are currently unverified.
 
+- Ellipsis from one layout (moderate, shared; `6c4266c88c`) —
+  `shortenWithEllipsis` lays the text out once and, if it fits, renderText
+  draws that layout when there is no border or marking. Otherwise
+  `eTextPara::prefixWidths` gives each logical prefix's width and
+  `characterBoundaries` its byte offset, counting characters and escapes as
+  `renderString` does; on a mismatch the old character-by-character loop
+  runs. The cut is the longest prefix that fits with "…": the estimate picks
+  one, a layout confirms it, the next character is tried while kerning
+  against the ellipsis could let it fit, and too-wide candidates step down.
+  Only fitting layouts update the estimate's error, so a prefix ending in a
+  tab cannot push the cut back. Mixed-direction text is binary searched.
+  Measuring now uses the label's tab width, as drawing does. A new test
+  checks six texts (kerning, escapes, tabs, Arabic, mixed) at 127 widths
+  against every longer prefix and compares drawn ellipsis text with the cut
+  text, plain and bordered; without the forward step 22 checks fail. All 52 preserved-path
+  earlier readbacks matched the previous build byte for byte; all 42
+  renderer cases, the syntax configurations and both GLES shader variants
+  passed. Ellipsized list paints fell 8–15% on the host; receiver timing
+  remains unverified.
 - Bordered glyph cache (moderate, shared; `899073c214`) — each `Font`
   wrapper keeps the rasterized fill and stroked border bitmap per border
   width and glyph index, up to 512 entries; glyphs past that own copies as
