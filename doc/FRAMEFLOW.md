@@ -421,6 +421,41 @@ uses `5069262c0e` and `cf182adf46`.
 Draw counts matched the baseline. Both paths had zero renderer allocations
 per warm icon-list repaint.
 
+#### Text CPU time in TV scenes
+
+`TIME=1` measures main thread CPU time per warm unit on llvmpipe, with
+rasterization on llvmpipe's own threads. Medians of 3–5 rounds on the
+preserved path; the scene path shows the same pattern. Each scene runs with
+text, without text and as layout only. Host noise is about ±5–10%.
+
+| Scene | Paint µs | Text share | Layout µs |
+| --- | ---: | ---: | ---: |
+| Infobar zap (18 labels, 2 bordered) | 1,403 | 1,051 | 638 |
+| Infobar reshow (unchanged text) | 1,585 | 1,244 | 791 |
+| Channel list page (48 labels, ellipsis) | 908 | 613 | 83 |
+| Channel list move (2 rows, unchanged) | 419 | 152 | 5 |
+| EPG list page (30 labels) | 718 | 428 | 44 |
+| Event description (1,400 chars, wrapped) | 1,758 | 1,464 | 215 |
+| Arabic list page (24 shaped labels) | 1,062 | 777 | 155 |
+
+Text is 36–83% of these paints. Reshowing unchanged text costs as much as
+new text. Across `8.0-next`, the commit before layout buffer reuse and the
+current tip, text scenes differ within noise; font wrapper reuse halves EPG
+list layout (88 → 44 µs). Layout buffer reuse shows no measurable change.
+
+Callgrind attributes the text cost as follows:
+
+- Bordered text strokes every glyph on every layout (`FT_Glyph_Copy`,
+  `FT_Glyph_Stroke`, `FT_Glyph_To_Bitmap`); FreeType caches no strokes. This
+  is about 90% of infobar layout.
+- `renderGlyph` hashes every drawn glyph's pixels byte by byte (FNV-1a,
+  64-bit multiply per byte) to find it in the atlas. In the description this
+  costs more than its layout.
+- Ellipsis lays the whole string out again to measure it, then once per
+  shortening step. In the channel list this costs more than the layout.
+- One text batch draw per flush, then plain layout (cache lookups, shaping)
+  at 10–20% of text cost for unbordered text.
+
 ### Evidence log
 
 Record revision, change, risk, affected paths, checks, before/after metrics
