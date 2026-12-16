@@ -551,6 +551,25 @@ the scene path added 431–529 µs for the four listed paints.
 Text-free and layout-only timings also moved between runs, so the historical
 comparison cannot isolate the driver contribution.
 
+On Iris Xe, text was 38–76% of preserved paint CPU time. Layout was
+9–33% of text cost on that path, including 13% for infobar reshow and
+9% for list moves. The rest includes glyph processing, per-label setup,
+ellipsis overhead and draw submission. The scene path's text-free paints
+cost 15–31% more than the preserved path on Iris Xe. This run covered the
+FrameFlow tip, so the upstream comparison below still uses llvmpipe.
+
+A first CPU profile used the preserved timing binary from the repository
+root with `perf record -e cpu-clock:u -F 3999 --call-graph dwarf` and
+`FRAMEFLOW_SCENARIO=channellist-page` or `infobar-zap` on display `:1`.
+Of the stacks through `textScenarios`, 35 of 257 channel-list samples and
+19 of 215 infobar samples included `eTextPara::blit`. Mesa's Gallium
+library appeared below `flushTextBatch` in 32 and 12 samples, respectively.
+Of those, 21 and 3 passed through `flushFillBatch`. These counts overlap
+and the substring filter includes the full, text-free and layout-only
+variants. The samples confirm that text-triggered fill submission reaches
+the driver on hardware. Measuring its share requires isolating each
+variant and restricting samples to the timed paint.
+
 #### 8.0-next against the current tip
 
 Upstream `8.0-next` (`a83437e557`) against the tip after the bordered glyph
