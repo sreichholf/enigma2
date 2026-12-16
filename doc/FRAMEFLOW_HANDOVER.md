@@ -37,7 +37,9 @@ The detailed record is `doc/FRAMEFLOW.md`: upstream status, roadmap, host profil
 - `tests/` is in `.gitignore`. New test files need `git add -f`; already tracked files commit normally.
 - Text in the renderer harness needs `libharfbuzz-dev` and `libfribidi-dev`; `apt-get install -y` them. Without them `run.sh` silently leaves text out.
 - `apitrace` is needed for the GL part of the profile.
-- Mesa llvmpipe plus Xvfb. Use `LIBGL_ALWAYS_SOFTWARE=1`.
+- The renderer stages default to Mesa llvmpipe on private Xvfb. For hardware
+  runs set `FRAMEFLOW_DISPLAY` to your logged-in X11 or Xwayland display
+  (for example `:1`) and verify the `GL renderer:` line.
 
 ## Checks
 
@@ -142,6 +144,19 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
 - B, scene framebuffer: scene FBO queries, scene state reuse with the debug check.
 - C, render allocations: paint clip, text clip, font wrappers, font lifetime fix.
 
+## Measured on Intel Iris Xe
+
+The real-display run at `72c0f3ab3d` used Mesa 26.2.4 on display `:1`, with
+three timing rounds per path. Preserved text cost was about 39–60% lower
+than in the historical llvmpipe runs. Layout accounted for 6–35% of text
+cost across both paths. The full paint medians for the seven TV text scenes
+were within 21 µs between paths. See "GPU timing" in `doc/FRAMEFLOW.md` for
+the per-scene results and comparison.
+
+The preserved correctness path passed 20 tests before the longest-prefix
+ellipsis assertion failed at `tests/frameflow/renderer.cpp:932`. The
+runner stopped before scene-path correctness.
+
 ## Remaining roadmap
 
 1. **State cleanups**:
@@ -155,7 +170,8 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
    - done: text drawing profiled (FRAMEFLOW.md "Text drawing profile"); only small trims left, none started;
    - next: receiver timing (plan step 5) before more host-only text work.
 3. **Batch rounded rectangles across shapes**, with rect parameters as vertex attributes. Only if devices still show the cost.
-4. **Device verification** of every change above on receivers; all numbers so far are host llvmpipe.
+4. **Device verification** of every change above on receivers. Host checks
+   cover Mesa llvmpipe and Intel Iris Xe.
 5. **Gotchas from the VAO work**:
    - Never set vertex attributes in a shader `init()`: another shader's VAO may be bound. The GLES3 re-init pixel test caught this.
    - In `run.sh`, `render()` clobbers the shell variable `out`.

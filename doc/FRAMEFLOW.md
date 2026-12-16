@@ -121,6 +121,18 @@ needs HarfBuzz and FriBidi headers; without them it is left out. For a custom sy
 supply CXXFLAGS with the development include paths. These checks complement
 a target image build and the two receiver smoke tests.
 
+Set `FRAMEFLOW_DISPLAY` to your logged-in X11 or Xwayland display to run
+the renderer stages on that display's driver. For example, on display `:1`:
+
+```sh
+FRAMEFLOW_DISPLAY=:1 TIME=1 TIME_ROUNDS=3 sh tests/frameflow/run.sh
+FRAMEFLOW_DISPLAY=:1 RENDER_CHECK=1 sh tests/frameflow/run.sh
+```
+
+The test window is 1280×720. Check the harness's `GL renderer:` line to
+confirm which GPU was used. A line naming llvmpipe indicates software
+rendering.
+
 PROFILE=1 builds the renderer harness with allocation hooks and reports
 heap allocations and GL calls per warm unit, see [Host profile](#host-profile).
 
@@ -511,6 +523,34 @@ same noise. All 52 earlier preserved-path readbacks stayed byte-identical: the c
 TV scenes did not change, longest fit only differs where the old
 proportional guess started too short.
 
+##### GPU timing
+
+On `72c0f3ab3d`, both paths ran on Mesa Intel Iris Xe Graphics (ADL GT2),
+Mesa 26.2.4, on X display `:1` at 1280×720. The harness reported the Intel
+renderer in all six runs. `TIME=1 TIME_ROUNDS=3` reports median main-thread
+CPU µs per warm paint across three rounds per path. Text cost is full paint
+minus `-notext`. The layout column shows the `-layout` median and its share
+of text cost. The balance estimates drawing, including glyph lookup, batching
+and driver submission.
+
+| Scene | llvmpipe preserved text µs (historical) | Iris Xe preserved paint / text µs | Iris Xe preserved layout µs (%) | Iris Xe scene paint / text µs | Iris Xe scene layout µs (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Infobar zap | ~231 | 313.1 / 141.6 | 19.3 (14%) | 321.0 / 118.5 | 32.1 (27%) |
+| Infobar reshow | ~242 | 293.2 / 130.1 | 17.0 (13%) | 313.4 / 126.1 | 17.2 (14%) |
+| Channel list page | ~463 | 403.8 / 275.6 | 52.0 (19%) | 390.2 / 228.2 | 51.1 (22%) |
+| Channel list move | ~135 | 216.2 / 83.0 | 7.7 (9%) | 225.3 / 65.1 | 4.1 (6%) |
+| EPG list page | ~319 | 305.5 / 166.7 | 35.1 (21%) | 324.9 / 164.9 | 32.6 (20%) |
+| Event description | ~971–1,057 | 548.1 / 419.0 | 138.2 (33%) | 556.5 / 401.7 | 134.8 (34%) |
+| Arabic list page | ~586 | 433.6 / 307.1 | 100.7 (33%) | 431.7 / 269.1 | 95.5 (35%) |
+
+Preserved-path text cost was about 39–60% lower than in the historical
+llvmpipe runs. Layout accounted for 6–35% of the remaining text cost across
+both Iris Xe paths. The two paths' full paint medians were within 21 µs
+in all seven Iris Xe scenes. In the llvmpipe ellipsis comparison above,
+the scene path added 431–529 µs for the four listed paints.
+Text-free and layout-only timings also moved between runs, so the historical
+comparison cannot isolate the driver contribution.
+
 #### 8.0-next against the current tip
 
 Upstream `8.0-next` (`a83437e557`) against the tip after the bordered glyph
@@ -620,7 +660,17 @@ before and after and checked for identical readbacks.
 ### Evidence log
 
 Record revision, change, risk, affected paths, checks, before/after metrics
-and remaining uncertainty here. Hardware results are currently unverified.
+and remaining uncertainty here. Receiver results are currently unverified.
+
+- Intel Iris Xe host run (`72c0f3ab3d`). Both timing paths completed
+  three rounds on Mesa 26.2.4. The preserved correctness path passed 20
+  tests, then failed “ellipsis keeps the longest fitting prefix and draws
+  it” at `tests/frameflow/renderer.cpp:932`. The assertion expected the
+  next prefix plus ellipsis to exceed the available width. The runner
+  stopped before scene-path correctness. The cause remains unverified.
+  Both runs used the sibling `enigma2-build` dependencies, with a temporary
+  pkg-config alias from the runner's `sigc++-2.0` lookup to staged
+  `sigc++-3.0`.
 
 - Ellipsis from one layout (moderate, shared; `6c4266c88c`) —
   `shortenWithEllipsis` lays the text out once and, if it fits, renderText
