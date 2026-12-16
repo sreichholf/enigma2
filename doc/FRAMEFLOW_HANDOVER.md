@@ -147,7 +147,7 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
 1. **State cleanups**:
    - redundant `glBlendFuncSeparate` (8 per rounded paint);
    - redundant `glDisable(GL_BLEND)` and `glActiveTexture`.
-2. **Text CPU time**: follow "Text plan" in FRAMEFLOW.md (agreed; stroke cache is option A). Timing in "Text CPU time in TV scenes"; `TIME=1`, `FRAMEFLOW_SCENARIO`. In this order:
+2. **Text CPU time**: follow "Text plan" in FRAMEFLOW.md (agreed; stroke cache is option A). Timing in "Text CPU time in TV scenes", upstream comparison in "8.0-next against the current tip" (baseline needs the harness stubbed for newer APIs); `TIME=1`, `FRAMEFLOW_SCENARIO`. In this order:
    - done: glyph atlas keys from glyph identity (`19f428653c`), text paints 3–30% faster on the host;
    - done: bordered glyph bitmaps cached per font wrapper (`899073c214`), infobar paints 39–61% faster on the host;
    - next: ellipsis from one layout (`shortenWithEllipsis` in `grc.cpp` lays the string out per step); the user still has to choose longest-fit or today's exact cut;
