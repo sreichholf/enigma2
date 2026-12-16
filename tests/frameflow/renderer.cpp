@@ -821,6 +821,68 @@ void testGlyphAtlasKeys(Renderer& r)
 }
 #endif
 
+#ifdef FRAMEFLOW_TEXT
+// Bordered glyphs share their wrapper's cached bitmaps. They must outlive the
+// paragraph that created them and the wrapper's eviction from the font cache,
+// and paragraphs past the cache limit own their copies.
+void testBorderedGlyphCache(Renderer&)
+{
+	const eSize size(420, 120);
+	const eRect area(0, 0, 400, 100);
+	const ePoint offset(10, 10);
+	ePtr<gPixmap> target = new gPixmap(size, 32);
+	auto draw = [&](eTextPara& paragraph) {
+		for (int y = 0; y < size.height(); ++y)
+			std::fill_n(reinterpret_cast<unsigned int*>(static_cast<unsigned char*>(target->surface->data) + y * target->surface->stride),
+				size.width(), 0xff000000 | BACKGROUND);
+		gDC dc(target);
+		dc.getClip() = gRegion(eRect(ePoint(0, 0), size));
+		paragraph.blit(dc, offset, rgb(BACKGROUND), rgb(0x000000), true);
+		paragraph.blit(dc, offset, rgb(0x000000), rgb(TEXT));
+		std::vector<unsigned int> pixels;
+		for (int y = 0; y < size.height(); ++y) {
+			auto row = reinterpret_cast<unsigned int*>(static_cast<unsigned char*>(target->surface->data) + y * target->surface->stride);
+			pixels.insert(pixels.end(), row, row + size.width());
+		}
+		return pixels;
+	};
+	ePtr<gFont> font = new gFont("Regular", 30);
+	auto layout = [&](const char* text, gFont* f, int border, const eRect& box = eRect(0, 0, 400, 100)) {
+		ePtr<eTextPara> paragraph = new eTextPara(box);
+		paragraph->setFont(f);
+		paragraph->renderString(text, RS_WRAP, border);
+		return paragraph;
+	};
+	ePtr<eTextPara> first = layout("Bordered Wagon", font, 2);
+	const std::vector<unsigned int> expected = draw(*first);
+	// The border ring: neither background nor text colour.
+	int outline = 0;
+	for (unsigned int pixel : expected)
+		outline += (pixel & 0xffffff) != BACKGROUND && (pixel & 0xffffff) != TEXT;
+	CHECK(outline > 200);
+	ePtr<eTextPara> second = layout("Bordered Wagon", font, 2);
+	first = nullptr;
+	CHECK(draw(*second) == expected);
+	// Push the wrapper out of the registration's eight-slot cache.
+	for (int pixels = 31; pixels < 45; ++pixels) {
+		ePtr<gFont> other = new gFont("Regular", pixels);
+		layout("Wagon", other, 2);
+	}
+	CHECK(draw(*second) == expected);
+	// Past the wrapper's limit (border width is part of its key), glyphs own
+	// their copies; both kinds must draw and free correctly.
+	ePtr<gFont> small = new gFont("Regular", 16);
+	std::vector<ePtr<eTextPara>> widths;
+	for (int border = 1; border <= 12; ++border)
+		widths.push_back(layout("ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789", small, border,
+			eRect(0, 0, 1200, 400)));
+	CHECK(62 * 12 > int(Font::maxBorderedGlyphs));
+	CHECK(draw(*widths.front()) != draw(*widths.back()));
+	widths.clear();
+	CHECK(draw(*second) == expected);
+}
+#endif
+
 void testContentPaint(Renderer& r)
 {
 	r.paintScreen(0);
@@ -1832,6 +1894,7 @@ int main(int argc, char** argv)
 #ifdef FRAMEFLOW_TEXT
 	run("TV text scenes are presented", r, testTvText);
 	run("glyphs keep their own atlas image per face, size and border", r, testGlyphAtlasKeys);
+	run("bordered glyphs share cached bitmaps safely", r, testBorderedGlyphCache);
 #endif
 	return s_failures ? 1 : 0;
 }
