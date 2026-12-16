@@ -147,7 +147,7 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
 1. **State cleanups**:
    - redundant `glBlendFuncSeparate` (8 per rounded paint);
    - redundant `glDisable(GL_BLEND)` and `glActiveTexture`.
-2. **Text CPU time** (see "Text CPU time in TV scenes" in FRAMEFLOW.md; `TIME=1`, `FRAMEFLOW_SCENARIO`), in this order:
+2. **Text CPU time**: follow "Text plan" in FRAMEFLOW.md (agreed; stroke cache is option A). Timing in "Text CPU time in TV scenes"; `TIME=1`, `FRAMEFLOW_SCENARIO`. In this order:
    - key the glyph atlas by font, size, glyph index and border instead of an FNV hash over each glyph's pixels per draw (`hashGlyphMask`, `renderGlyph`);
    - cache stroked border glyphs (`fontRenderClass::getGlyphImage` strokes on every layout);
    - measure ellipsis from one layout (`shortenWithEllipsis` in `grc.cpp` lays the string out per step);
