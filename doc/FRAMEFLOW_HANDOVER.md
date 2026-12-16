@@ -152,7 +152,8 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
    - done: bordered glyph bitmaps cached per font wrapper (`899073c214`), infobar paints 39–61% faster on the host;
    - done: ellipsis from one layout, longest fitting prefix (`6c4266c88c`), ellipsized list paints 8–15% faster on the host;
    - dropped: paragraph cache (plan step 4); layout is at most 2–5% of unchanged-text paints;
-   - next: profile text drawing (`eTextPara::blit`, `renderGlyph`), plan step 4a.
+   - done: text drawing profiled (FRAMEFLOW.md "Text drawing profile"); only small trims left, none started;
+   - next: receiver timing (plan step 5) before more host-only text work.
 3. **Batch rounded rectangles across shapes**, with rect parameters as vertex attributes. Only if devices still show the cost.
 4. **Device verification** of every change above on receivers; all numbers so far are host llvmpipe.
 5. **Gotchas from the VAO work**:
