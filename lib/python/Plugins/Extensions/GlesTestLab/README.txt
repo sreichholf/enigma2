@@ -90,3 +90,31 @@ preserved swap the run repeats at 2/3 and 3/4 OSD size, where shape edges fall
 between surface pixels, then restores the configured OSD position. The scene
 path captures the unscaled scene, so it checks 1:1 only. Results:
 <debug path>/gles-testlab/shapes/<run>/result.json and capture-<scale>.png.
+
+Text regression (Plugins > "GLES TestLab · Text-Regression")
+Green runs about 1000 text cases: ellipsis (Latin, kerning, RTL, mixed
+direction, tabs, \t \n escapes, line breaks incl. EPG U+E08A, colour markup,
+CJK, long EPG text) at many widths and with alignment, border, marked text,
+shadow and underline; glyph sizes 8-150 in several fonts and colours; text
+borders of several widths; more bordered glyphs than one font's cache holds;
+wrap/alignment/tab/overflow layouts; text partly covered by another widget;
+and a channel-list style eListboxPythonMultiContent with ellipsis.
+The cases use their own font aliases (GTL*, files from /usr/share/fonts) and
+the skin's Regular font. A missing font file skips its cases (listed).
+
+Every sheet is drawn, redrawn, and redrawn after registering all GTL fonts
+again; all three must be pixel-identical. A swap sheet points GTLSwap at
+Liberation Sans, then DejaVu Sans, then back, and must match those fonts.
+Pixels come from /tmp/e2egl-osd.socket, cut out per case, and are compared
+exactly, so cases draw on opaque backgrounds. Differences of at most one step
+per channel are GPU rounding (mediump texture coordinates move with a glyph's
+atlas position); they are counted and listed as rounding, not as failures.
+
+Comparing builds: run on the baseline enigma2, press Yellow to make that run
+the reference, install the enigma2 under test (same box, skin, resolution),
+run again. Every case that differs from the reference is listed with expected,
+actual and diff images. The plugin is pure Python, so the same plugin files
+work with both binaries.
+Results: <debug log directory>/gles-testlab/text/<run>/report.html with
+cases/*.png, diff/*.png and manifest.json. Copy the folder to a PC to view:
+scp -r root@<box>:/home/root/logs/gles-testlab/text/<run> .
