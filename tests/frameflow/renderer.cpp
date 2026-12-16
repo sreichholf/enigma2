@@ -386,7 +386,17 @@ public:
 		for (int i = 0; i < 200 && animating(); ++i)
 			frameAt(s_now_us + 16000);
 	}
-	Screen screen() { return {m_window->grab()}; }
+	// FRAMEFLOW_DUMP=<file> appends every readback, to compare builds pixel for pixel.
+	Screen screen()
+	{
+		Screen result{m_window->grab()};
+		if (const char* path = getenv("FRAMEFLOW_DUMP"))
+			if (FILE* f = std::fopen(path, "ab")) {
+				std::fwrite(result.pixels.data(), sizeof(unsigned int), result.pixels.size(), f);
+				std::fclose(f);
+			}
+		return result;
+	}
 
 private:
 	X11Window* m_window;
@@ -673,6 +683,15 @@ struct TextWorkloads {
 	}
 };
 TextWorkloads* s_text;
+// Registers the fonts the TV scenes use and builds their labels once.
+TextWorkloads& textWorkloads()
+{
+	fontRenderClass::getInstance()->AddFont("data/fonts/LiberationSans-Bold.ttf", "Bold", 100);
+	fontRenderClass::getInstance()->AddFont("data/fonts/ae_AlMateen.ttf", "Arabic", 100);
+	static TextWorkloads workloads;
+	s_text = &workloads;
+	return workloads;
+}
 
 // withText=false paints the same widgets without their text, to separate the
 // cost of text from the rest of the paint.
@@ -723,6 +742,82 @@ void layoutLabels(const Labels& labels)
 		para->realign((l.flags & gPainter::RT_HALIGN_RIGHT) ? eTextPara::dirRight : eTextPara::dirLeft);
 		(void)para->getBoundBox();
 	}
+}
+#endif
+
+#ifdef FRAMEFLOW_TEXT
+int litPixels(const Screen& screen, const eRect& area, unsigned int background)
+{
+	int lit = 0;
+	for (int y = area.top(); y < area.bottom(); ++y)
+		for (int x = area.left(); x < area.right(); ++x)
+			lit += screen.at(x, y) != background;
+	return lit;
+}
+
+// The TV scenes with bordered, ellipsized, wrapped and shaped text.
+void testTvText(Renderer& r)
+{
+	const TextWorkloads& t = textWorkloads();
+	paintInfobar(r, t.infobar[3]);
+	r.flush();
+	Screen screen = r.screen();
+	// Bordered channel name: white fill and black outline.
+	const eRect name = t.infobar[3][1].area;
+	int white = 0;
+	for (int y = name.top(); y < name.bottom(); ++y)
+		for (int x = name.left(); x < name.right(); ++x)
+			white += screen.at(x, y) == TEXT;
+	CHECK(white > 100);
+	bool outline = false;
+	for (int y = name.top(); y < name.bottom() && !outline; ++y)
+		for (int x = name.left(); x < name.right() && !outline; ++x)
+			outline = screen.at(x, y) == 0x000000;
+	CHECK(outline);
+	paintChannelPage(r, t.channelPages[1]);
+	r.flush();
+	screen = r.screen();
+	CHECK(litPixels(screen, CHANNELLIST, BACKGROUND) > 2000);
+	paintScreenLabels(r, t.descriptions[2], EPGLIST);
+	r.flush();
+	screen = r.screen();
+	// Wrapped: text reaches the lower half of the description area.
+	CHECK(litPixels(screen, eRect(60, 400, 1160, 200), BACKGROUND) > 500);
+	paintChannelPage(r, t.arabicPages[0]);
+	r.flush();
+	screen = r.screen();
+	CHECK(litPixels(screen, CHANNELLIST, BACKGROUND) > 2000);
+}
+
+// One glyph drawn in two faces, two sizes and with a border must keep its own
+// atlas image each time.
+void testGlyphAtlasKeys(Renderer& r)
+{
+	textWorkloads();
+	ePtr<gFont> regular = new gFont("Regular", 40), bold = new gFont("Bold", 40), larger = new gFont("Regular", 44);
+	const eRect area(100, 100, 1000, 300);
+	const eRect a(120, 120, 60, 60), b(220, 120, 60, 60), c(320, 120, 60, 60), d(420, 120, 70, 70), e(520, 120, 60, 60);
+	r.clip(area);
+	r.fill(area, BACKGROUND);
+	r.font(regular);
+	r.text(a, "W", TEXT);
+	r.font(bold);
+	r.text(b, "W", TEXT);
+	r.font(larger);
+	r.text(c, "W", TEXT);
+	r.font(regular);
+	r.text(d, "W", TEXT, gPainter::RT_HALIGN_LEFT | gPainter::RT_VALIGN_CENTER, 3);
+	r.text(e, "W", TEXT);
+	r.flush();
+	const Screen screen = r.screen();
+	const int plain = litPixels(screen, a, BACKGROUND), heavy = litPixels(screen, b, BACKGROUND);
+	const int big = litPixels(screen, c, BACKGROUND), bordered = litPixels(screen, d, BACKGROUND);
+	CHECK(plain > 100);
+	CHECK(heavy > plain * 11 / 10);
+	CHECK(big > plain * 11 / 10);
+	CHECK(bordered > plain * 13 / 10);
+	// The bordered pass must not replace the plain glyph drawn after it.
+	CHECK(litPixels(screen, e, BACKGROUND) == plain);
 }
 #endif
 
@@ -1530,11 +1625,7 @@ template <typename F> void scenario(const char* name, int warmup, int measured, 
 // page or event brings new text; reshow and move repaint unchanged text.
 void textScenarios(Renderer& r)
 {
-	fontRenderClass::getInstance()->AddFont("data/fonts/LiberationSans-Bold.ttf", "Bold", 100);
-	fontRenderClass::getInstance()->AddFont("data/fonts/ae_AlMateen.ttf", "Arabic", 100);
-	static TextWorkloads workloads;
-	s_text = &workloads;
-	const TextWorkloads& t = workloads;
+	const TextWorkloads& t = textWorkloads();
 	static std::vector<std::string> names;
 	names.reserve(64);
 	auto scene = [&](const std::string& name, const std::vector<Labels>& set, auto paint) {
@@ -1738,5 +1829,9 @@ int main(int argc, char** argv)
 	run("laid-out text survives font registration changes", r, testFontRegistrationLifetime);
 #endif
 	run("blits preserve filtering across draws, GL callbacks and texture replacement", r, testBlitTextureFiltering);
+#ifdef FRAMEFLOW_TEXT
+	run("TV text scenes are presented", r, testTvText);
+	run("glyphs keep their own atlas image per face, size and border", r, testGlyphAtlasKeys);
+#endif
 	return s_failures ? 1 : 0;
 }
