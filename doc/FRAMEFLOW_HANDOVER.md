@@ -132,7 +132,7 @@ Device numbers: none yet. On receivers, the `[e2egl:frame]` trace logs `rect_us`
 - Paint clip reuse (`8628ccde6b`), text blit clip reuse (`cb43cd3a21`), font wrapper reuse (`bfb72f8b10`).
 - Font registration lifetime fix (`d2fd4e65b3`): laid-out text no longer reads a freed `fontListEntry` after an alias is re-registered or fonts are cleared.
 - Blit texture filters (`cf182adf46`) remove 18 GL calls from each warm icon-list repaint on both paths.
-- Text layout buffers (`b2464f9054`) reduce an eight-label repaint from 24 to 8 renderer allocations.
+- Text layout buffers (`b2464f9054`) were reverted (`287fe3854b`): TV scene timing showed no gain.
 - Each change had an independent review with no correctness findings. Open diagnostic note: with the per-opcode error drain gone, an unchecked draw error is first logged at the next text atlas upload or text batch.
 
 ## Proposed upstream split (not yet agreed)
@@ -149,10 +149,9 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
    - redundant `glDisable(GL_BLEND)` and `glActiveTexture`.
 2. **Text CPU time**: follow "Text plan" in FRAMEFLOW.md (agreed; stroke cache is option A). Timing in "Text CPU time in TV scenes"; `TIME=1`, `FRAMEFLOW_SCENARIO`. In this order:
    - done: glyph atlas keys from glyph identity (`19f428653c`), text paints 3–30% faster on the host;
-   - cache stroked border glyphs (`fontRenderClass::getGlyphImage` strokes on every layout);
-   - measure ellipsis from one layout (`shortenWithEllipsis` in `grc.cpp` lays the string out per step);
+   - done: bordered glyph bitmaps cached per font wrapper (`899073c214`), infobar paints 39–61% faster on the host;
+   - next: ellipsis from one layout (`shortenWithEllipsis` in `grc.cpp` lays the string out per step); the user still has to choose longest-fit or today's exact cut;
    - then measure a cache of laid-out paragraphs for unchanged text.
-   Text layout buffer reuse (`b2464f9054`) showed no measurable gain; candidate to drop.
 3. **Batch rounded rectangles across shapes**, with rect parameters as vertex attributes. Only if devices still show the cost.
 4. **Device verification** of every change above on receivers; all numbers so far are host llvmpipe.
 5. **Gotchas from the VAO work**:
