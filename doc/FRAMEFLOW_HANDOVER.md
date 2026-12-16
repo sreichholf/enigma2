@@ -157,12 +157,17 @@ The preserved correctness path passed 20 tests before the longest-prefix
 ellipsis assertion failed at `tests/frameflow/renderer.cpp:932`. The
 runner stopped before scene-path correctness. The same host build and
 fonts reproduced the failure on llvmpipe (LLVM 22.1.2) on private Xvfb.
+The regression was a Bold 28 label with a tab, where the longer prefix
+fit exactly at 719 px. The control-character path now checks actual
+candidate layouts. The fixed preserved and scene paths each passed 21
+checks on Iris Xe and 21 on llvmpipe.
 
 Isolated Iris Xe profiles of channel-list page and infobar zap ran all
 three variants separately. Both scenes issued one fill draw per paint
 through `flushTextBatch` with and without text. In the full channel-list
 paint, 29% of timed user CPU samples were under ellipsis and 17% under
-glyph drawing. The full breakdown is in FRAMEFLOW.md.
+glyph drawing. The rerun after the correctness fix measured 30% and 15%,
+respectively. The full breakdown is in FRAMEFLOW.md.
 
 ## Remaining roadmap
 
