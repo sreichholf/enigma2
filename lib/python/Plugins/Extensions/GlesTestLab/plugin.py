@@ -520,5 +520,13 @@ def main(session, **kwargs):
 	session.open(GlesTestLabScreen)
 
 
+def textRegression(session, **kwargs):
+	from .textregression import TextRegressionScreen
+	session.open(TextRegressionScreen)
+
+
 def Plugins(**kwargs):
-	return [PluginDescriptor(name="GLES TestLab", description="Bildprüfung und Renderer-Messung", where=[PluginDescriptor.WHERE_PLUGINMENU, PluginDescriptor.WHERE_EXTENSIONSMENU], fnc=main, needsRestart=False)]
+	return [
+		PluginDescriptor(name="GLES TestLab", description="Bildprüfung und Renderer-Messung", where=[PluginDescriptor.WHERE_PLUGINMENU, PluginDescriptor.WHERE_EXTENSIONSMENU], fnc=main, needsRestart=False),
+		PluginDescriptor(name="GLES TestLab · Text-Regression", description="Textdarstellung pixelgenau prüfen", where=[PluginDescriptor.WHERE_PLUGINMENU], fnc=textRegression, needsRestart=False)
+	]
