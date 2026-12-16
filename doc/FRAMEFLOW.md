@@ -570,6 +570,45 @@ variants. The samples confirm that text-triggered fill submission reaches
 the driver on hardware. Measuring its share requires isolating each
 variant and restricting samples to the timed paint.
 
+###### Isolated paint profiles
+
+The follow-up used a temporary instrumented build of `60a7969b6b` on
+the same Iris Xe display and preserved path. Each full, text-free and
+layout-only variant ran separately for 3,000 measured units after six
+warmups. The same `perf` event and frequency were used, with samples
+retained only when their stack contained the timed paint wrapper.
+This excluded startup, warmup and the harness's pre-paint `glFinish`.
+Separate runs counted text batch submissions, solid fill batch draws
+and solid fill draws made from inside `flushTextBatch`.
+
+| Scene | Median CPU µs, full / no text / layout | Timed samples, full / no text / layout | Full samples in text flush, excluding fill | Full samples in fill via text flush |
+| --- | ---: | ---: | ---: | ---: |
+| Channel list page | 409.4 / 141.2 / 50.8 | 3,537 / 835 / 563 | 208 | 214 |
+| Infobar zap | 342.2 / 182.2 / 19.7 | 2,790 / 1,205 / 214 | 121 | 55 |
+
+The channel list submitted one fill batch per paint in both variants,
+always through `flushTextBatch`, and one text batch in the full paint.
+The fill path under `flushTextBatch` accounted for 214 of 3,537 full-paint
+samples and 194 of 835 text-free samples. It represented under 1% of the
+increase in sampled user CPU. The full paint had 1,026 samples (29%)
+under `shortenWithEllipsis` and 616 (17%) under glyph drawing. The
+layout-only variant follows its own path and skips ellipsis.
+
+Infobar zap had 345 samples (12%) under glyph drawing, 127 (5%) under
+`shortenWithEllipsis` and 574 (21%) in other text layout or paragraph
+lifecycle code. Inside `flushTextBatch`, 55 full and 34 text-free samples
+were in the fill path, a difference of about 1% of the increase in sampled
+user CPU. Of the full samples in text flush excluding fill, 195 of 208
+for channel list and 113 of 121 for infobar included Mesa driver frames.
+These are stack sample estimates from one run per variant.
+
+Infobar zap had the same draw counts as the channel list: one text
+submission per full paint and one fill draw per paint in either variant,
+always through `flushTextBatch`. Both layout-only variants submitted
+zero text and fill batches. The measured fill draw count therefore stays
+constant when text is enabled in these workloads. The channel list spent
+more sampled CPU under ellipsis and glyph drawing.
+
 #### 8.0-next against the current tip
 
 Upstream `8.0-next` (`a83437e557`) against the tip after the bordered glyph
@@ -690,6 +729,8 @@ and remaining uncertainty here. Receiver results are currently unverified.
   Both runs used the sibling `enigma2-build` dependencies, with a temporary
   pkg-config alias from the runner's `sigc++-2.0` lookup to staged
   `sigc++-3.0`.
+  A same-host rerun on private Xvfb with llvmpipe (LLVM 22.1.2) also
+  passed 20 tests and failed at line 932 before scene-path correctness.
 
 - Ellipsis from one layout (moderate, shared; `6c4266c88c`) —
   `shortenWithEllipsis` lays the text out once and, if it fits, renderText
