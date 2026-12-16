@@ -155,12 +155,14 @@ the per-scene results and comparison.
 
 The preserved correctness path passed 20 tests before the longest-prefix
 ellipsis assertion failed at `tests/frameflow/renderer.cpp:932`. The
-runner stopped before scene-path correctness.
+runner stopped before scene-path correctness. The same host build and
+fonts reproduced the failure on llvmpipe (LLVM 22.1.2) on private Xvfb.
 
-Initial Iris Xe CPU stacks for channel-list page and infobar zap show
-Mesa driver work in fill flushes called by text flushes. The captures pool
-the three timing variants. Isolate the timed paints before using samples to
-choose between glyph-path trims and batching changes.
+Isolated Iris Xe profiles of channel-list page and infobar zap ran all
+three variants separately. Both scenes issued one fill draw per paint
+through `flushTextBatch` with and without text. In the full channel-list
+paint, 29% of timed user CPU samples were under ellipsis and 17% under
+glyph drawing. The full breakdown is in FRAMEFLOW.md.
 
 ## Remaining roadmap
 
