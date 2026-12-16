@@ -22,6 +22,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Text blit clip reuse | FrameFlow commit, to split into a PR |
 | Reuse of font wrappers | FrameFlow commit, to split into a PR |
 | Font registrations kept alive while laid-out text uses them | FrameFlow commit, to split into a PR with the font wrappers |
+| Reuse of blit texture filters | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -191,7 +192,8 @@ return to legacy cadence and full listbox captures.
 - [x] Cache per-draw shader uniforms per linked program.
 - [x] Use vertex array objects where available. Keep the GLES2 attribute path.
 - [x] Track the bound framebuffer for `setGlScissor()` without a GL query.
-- [ ] Set texture filtering only when it changes (2 `glTexParameteri` per blit) and skip redundant scissor enables.
+- [x] Set minification and magnification filters only when needed on managed blit textures.
+- [ ] Skip redundant scissor enables.
 - [x] Draw rounded rectangle corners in one pass, without a vertex vector per shape (36 draws for 8 rows down to 16).
 - [ ] Batch rounded rectangles across shapes: rectangle parameters as vertex attributes, two draws per paint. Only if devices still show the cost.
 - [ ] Evaluate broader state caching and dependency-safe batching after profiling.
@@ -331,9 +333,9 @@ the one-pass corner commit:
    redundant scissor enables and a vertex vector per shape. Done for solid
    fills in one pass per rectangle (arrows in the table). Eight redundant
    `glBlendFuncSeparate` calls per paint remain.
-8. Blits (icons and pictures, low to moderate risk) — 2 `glTexParameteri`
-   per blit set unchanged filtering, plus redundant texture binds, active
-   texture and blend function. Blits now reuse the paint clip (item 5).
+8. Blits (icons and pictures, low to moderate risk) — the filter cache
+   removes redundant minification and magnification updates. Texture binds,
+   active texture and blend function remain candidates for profiling.
 9. Text (all lists and labels, moderate risk) — the GL side already
    batches eight strings into two text draws. The clip and font changes
    remove four allocations per warm label. The paragraph and two layout
@@ -402,6 +404,19 @@ Both llvmpipe paths produced the same allocation profile per warm eight-label re
 The paragraph and its two layout buffers account for three allocations per
 label. The repaint made 49 GL/EGL calls on the preserved path and 67 on the
 scene path at each revision.
+
+#### Blit texture filtering
+
+On llvmpipe the warm icon list makes nine blits per repaint. The comparison
+uses `5069262c0e` and `cf182adf46`.
+
+| Path | Total GL/EGL calls before | After | Minification and magnification updates before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Preserved | 190 | 172 | 18 | 0 |
+| Scene | 209 | 191 | 18 | 0 |
+
+Draw counts matched the baseline. Both paths had zero renderer allocations
+per warm icon-list repaint.
 
 ### Evidence log
 
@@ -553,6 +568,14 @@ and remaining uncertainty here. Hardware results are currently unverified.
   fixed code is clean. All 32 renderer cases passed. Text paint GL calls
   (49/67) and allocations (62 per unit) are unchanged. The font wrapper test
   now restores the forced replacement glyphs and the registered fonts.
+- Blit texture filters (low to moderate, GLES; `cf182adf46`) — track 64
+  recent filter settings in the texture manager. Deletion invalidates the
+  texture name. Graphics release, context reset and callbacks dispatched
+  through the EGL device context clear the cache. The renderer test passed
+  for alternating nearest and linear filtering, a GL callback and texture
+  replacement on both paths. All 91 existing RGB readbacks matched the
+  baseline. GLES2, GLES3 and DreamNextGen passed syntax checks. Receiver
+  behavior and timing remain unverified.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
