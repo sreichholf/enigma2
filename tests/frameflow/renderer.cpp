@@ -883,6 +883,81 @@ void testBorderedGlyphCache(Renderer&)
 }
 #endif
 
+#ifdef FRAMEFLOW_TEXT
+// Ellipsis keeps the longest prefix that fits, cuts only between whole
+// characters (escapes included) and draws what it measured.
+void testEllipsis(Renderer& r)
+{
+	textWorkloads();
+	const std::string dots = reinterpret_cast<const char*>(u8"\u2026");
+	ePtr<gFont> regular = new gFont("Regular", 28), bold = new gFont("Bold", 28), arabic = new gFont("Arabic", 30);
+	struct Case { std::string text; gFont* font; };
+	const std::vector<Case> cases = {
+		{"Tagesschau mit Wetter, Sport und dem Bericht aus Berlin", regular},
+		{"AVAVA Wafflé Tŷ Office ffi fl \\t tabs\tand \\n escapes", bold},
+		{"\\c00ff8800Orange\\C default \\c0000ff00green text that is long", regular},
+		{"Ünïcödé — ½ “quotes” and ‘more’ € signs ✓ done", regular},
+		{reinterpret_cast<const char*>(u8"\u0627\u0644\u0623\u062e\u0628\u0627\u0631 \u0627\u0644\u0645\u0633\u0627\u0626\u064a\u0629 \u0645\u0639 \u0627\u0644\u0637\u0642\u0633 \u0648\u0627\u0644\u0631\u064a\u0627\u0636\u0629 \u0648\u0627\u0644\u0623\u0633\u0648\u0627\u0642"), arabic},
+		{reinterpret_cast<const char*>(u8"News \u0627\u0644\u0623\u062e\u0628\u0627\u0631 mixed \u0627\u0644\u0637\u0642\u0633 text"), arabic},
+	};
+	auto width = [&](const std::string& text, gFont* font, const eRect& area) {
+		eTextPara para(area);
+		para.setFont(font);
+		para.renderString(text.c_str(), 0);
+		return para.getBoundBox().width();
+	};
+	int cut = 0;
+	for (const Case& c : cases) {
+		const std::vector<size_t> offsets = eTextPara::characterBoundaries(c.text.c_str());
+		for (int w = 12; w < 900; w += 7) {
+			const eRect area(0, 0, w, 40);
+			ePtr<eTextPara> laidOut;
+			const std::string result = shortenWithEllipsis(c.text, c.font, -1, area, &laidOut);
+			CHECK(laidOut);
+			CHECK(laidOut->getBoundBox().width() == width(result, c.font, area));
+			if (result == c.text) {
+				CHECK(width(c.text, c.font, area) <= w);
+				continue;
+			}
+			++cut;
+			CHECK(result.size() >= dots.size() && result.compare(result.size() - dots.size(), dots.size(), dots) == 0);
+			const size_t length = result.size() - dots.size();
+			CHECK(c.text.compare(0, length, result, 0, length) == 0);
+			const auto at = std::find(offsets.begin(), offsets.end(), length);
+			CHECK(at != offsets.end());
+			if (length)
+				CHECK(width(result, c.font, area) <= w);
+			// No longer prefix fits.
+			for (auto next = at + 1; next + 1 < offsets.end(); ++next)
+				CHECK(width(c.text.substr(0, *next) + dots, c.font, area) > w);
+		}
+	}
+	CHECK(cut > 300);
+
+	// Drawn with RT_ELLIPSIS, plain and bordered, equals drawing the cut text.
+	const eRect drawn(100, 100, 300, 40), plain(100, 200, 300, 40);
+	r.clip(eRect(0, 0, W, H));
+	r.fill(eRect(0, 0, W, H), BACKGROUND);
+	r.font(regular);
+	const std::string& text = cases.front().text;
+	const std::string result = shortenWithEllipsis(text, regular, -1, drawn);
+	CHECK(result != text);
+	for (int border : {0, 2}) {
+		r.fill(eRect(0, 0, W, H), BACKGROUND);
+		r.text(drawn, text.c_str(), TEXT, gPainter::RT_HALIGN_LEFT | gPainter::RT_ELLIPSIS, border);
+		r.text(plain, result.c_str(), TEXT, gPainter::RT_HALIGN_LEFT, border);
+		r.flush();
+		const Screen screen = r.screen();
+		bool same = true;
+		for (int y = 0; y < drawn.height() + 8; ++y)
+			for (int x = -4; x < drawn.width() + 8; ++x)
+				same &= screen.at(drawn.x() + x, drawn.y() - 4 + y) == screen.at(plain.x() + x, plain.y() - 4 + y);
+		CHECK(same);
+		CHECK(litPixels(screen, drawn, BACKGROUND) > 200);
+	}
+}
+#endif
+
 void testContentPaint(Renderer& r)
 {
 	r.paintScreen(0);
@@ -1895,6 +1970,7 @@ int main(int argc, char** argv)
 	run("TV text scenes are presented", r, testTvText);
 	run("glyphs keep their own atlas image per face, size and border", r, testGlyphAtlasKeys);
 	run("bordered glyphs share cached bitmaps safely", r, testBorderedGlyphCache);
+	run("ellipsis keeps the longest fitting prefix and draws it", r, testEllipsis);
 #endif
 	return s_failures ? 1 : 0;
 }
