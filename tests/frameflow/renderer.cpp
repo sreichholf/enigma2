@@ -323,12 +323,12 @@ public:
 			o.parm.setFont = new gOpcode::para::psetFont{font};
 		});
 	}
-	void text(const eRect& area, const char* string, unsigned int colour)
+	void text(const eRect& area, const char* string, unsigned int colour,
+		int flags = gPainter::RT_HALIGN_LEFT | gPainter::RT_VALIGN_CENTER, int border = 0)
 	{
 		exec(gOpcode::setForegroundColorRGB, [&](gOpcode& o) { o.parm.setColorRGB = new gOpcode::para::psetColorRGB{rgb(colour)}; });
 		exec(gOpcode::renderText, [&](gOpcode& o) {
-			o.parm.renderText = new gOpcode::para::prenderText{area, strdup(string), gPainter::RT_HALIGN_LEFT | gPainter::RT_VALIGN_CENTER,
-				0, gRGB(), -1, 0, nullptr, -1};
+			o.parm.renderText = new gOpcode::para::prenderText{area, strdup(string), flags, border, rgb(0x000000), -1, 0, nullptr, -1};
 		});
 	}
 #endif
@@ -501,6 +501,227 @@ void paintTextList(Renderer& r, int selected)
 	r.font(s_content->font);
 	for (int i = 0; i < LIST.height() / ROW_HEIGHT; ++i)
 		r.text(titleRect(i), TITLES[i], TEXT);
+}
+#endif
+
+#ifdef FRAMEFLOW_TEXT
+// Text as a viewer meets it while watching TV: zapping with the infobar,
+// paging and moving in the channel list, an EPG list, an event description
+// and an Arabic channel list. Each label paints as a widget does through
+// gPainter: its own clip, its font, then the text.
+struct Label {
+	eRect area;
+	std::string text;
+	gFont* font;
+	int flags;
+	int border;
+	unsigned int colour;
+};
+using Labels = std::vector<Label>;
+
+const int LEFT = gPainter::RT_HALIGN_LEFT | gPainter::RT_VALIGN_CENTER;
+const int RIGHT = gPainter::RT_HALIGN_RIGHT | gPainter::RT_VALIGN_CENTER;
+const int TITLE = LEFT | gPainter::RT_ELLIPSIS;
+const int WRAPPED = gPainter::RT_HALIGN_LEFT | gPainter::RT_VALIGN_TOP | gPainter::RT_WRAP;
+
+const char* const CHANNELS[] = {"Das Erste HD", "ZDF HD", "3sat HD", "arte HD", "ProSieben HD", "SAT.1 HD", "kabel eins HD",
+	"RTL HD", "VOX HD", "RTLZWEI HD", "Phoenix HD", "tagesschau24 HD", "ONE HD", "ZDFneo HD", "ZDFinfo HD", "KiKA HD",
+	"BR Fernsehen Süd HD", "SWR BW HD", "WDR HD Köln", "NDR FS NDS HD", "hr-fernsehen HD", "MDR Sachsen HD",
+	"rbb Berlin HD", "ServusTV HD Deutschland", "DMAX HD", "sixx HD", "Tele 5 HD", "n-tv HD", "WELT HD", "Eurosport 1 HD"};
+const char* const EVENTS[] = {"Tagesschau", "Tatort: Der Tod ist unser ganzes Leben", "heute journal", "Wer wird Millionär?",
+	"Terra X: Faszination Erde – Die Alpen", "Die Sendung mit der Maus", "Polizeiruf 110: Sabine", "Galileo",
+	"Das perfekte Dinner", "Brisant", "Sturm der Liebe (4127)", "Formel 1: Großer Preis von Österreich – Das Rennen",
+	"Bares für Rares", "Die Alpen von oben: Vom Königssee zum Großglockner", "Markus Lanz", "SOKO Leipzig: Familienbande",
+	"In aller Freundschaft – Die jungen Ärzte", "Quarks: Warum wir schlecht schlafen", "Sportschau", "Die Rosenheim-Cops",
+	"maischberger", "ZDF-Morgenmagazin", "Der Bergdoktor: Ein schwerer Weg", "plusminus", "Ein Fall für zwei",
+	"Wetter vor acht", "Lindenstraße – Das Wiedersehen", "Dahoam is Dahoam", "Hart aber fair", "Live nach Neun",
+	"Die Simpsons", "Two and a Half Men", "Navy CIS: L.A.", "Grey's Anatomy – Die jungen Ärzte", "auslandsjournal",
+	"Länderspiegel", "Kölner Treff", "Nachtcafé: Glück im Unglück", "Planet Wissen", "MDR um Vier"};
+const char* const SENTENCES[] = {
+	"Kommissarin Lindholm ermittelt in einem rätselhaften Todesfall auf einem abgelegenen Hof in der Lüneburger Heide.",
+	"Die Spuren führen zu einer Familie, die seit Generationen über das Dorf bestimmt und keine Fremden duldet.",
+	"Während die Kollegen aus Hannover auf schnelle Ergebnisse drängen, stößt sie auf ein lange gehütetes Geheimnis.",
+	"Ein anonymer Brief bringt Bewegung in die festgefahrenen Ermittlungen, doch wer hat ihn geschrieben?",
+	"Gleichzeitig kämpft ihr Sohn mit Problemen in der Schule und braucht dringend ihre Aufmerksamkeit.",
+	"Als ein zweites Opfer gefunden wird, gerät die ganze Gemeinde in Aufruhr und die Zeit drängt.",
+	"Die Dokumentation zeigt in eindrucksvollen Bildern, wie Gletscher, Wälder und Täler über Jahrtausende entstanden sind.",
+	"Experten erklären, warum sich das Klima in den Hochlagen schneller verändert als im Flachland.",
+	"Bergbauern berichten von harten Wintern, späten Frühjahren und dem Wandel ihrer Arbeit über drei Generationen.",
+	"Mit Drohnen und Zeitrafferaufnahmen entstehen Perspektiven, die bisher nur wenigen Menschen vorbehalten waren.",
+	"Im Studio diskutieren Gäste aus Politik, Wirtschaft und Wissenschaft über die Folgen steigender Energiepreise.",
+	"Zuschauerinnen und Zuschauer können ihre Fragen während der Sendung telefonisch oder online stellen.",
+	"Außerdem: ein Bericht über Pendler, die täglich mehr als zwei Stunden zwischen Wohnort und Arbeitsplatz unterwegs sind.",
+	"Die Familie steht vor der Entscheidung, den Betrieb aufzugeben oder einen Neuanfang zu wagen.",
+	"Moderation: Anne Will. Regie: Thomas Berger. Produktion: Westdeutscher Rundfunk Köln, 2024.",
+	"Mit Maria Furtwängler, Bjarne Mädel, Jördis Triebel, Ulrich Matthes und Sophie von Kessel.",
+	"Untertitel für Hörgeschädigte auf Videotext-Tafel 150. Audiodeskription auf dem zweiten Tonkanal.",
+	"Die Sendung ist im Anschluss 30 Tage lang in der Mediathek abrufbar."};
+const char* const ARABIC_CHANNELS[] = {"الجزيرة", "العربية", "الجزيرة الإخبارية", "قناة السعودية", "دبي", "أبوظبي",
+	"روتانا سينما", "إم بي سي 1", "إم بي سي مصر", "النيل للدراما", "الشروق", "سما دبي"};
+const char* const ARABIC_EVENTS[] = {"نشرة الأخبار", "مسلسل الحب الأول - الحلقة ١٢", "برنامج صباح الخير يا عرب", "فيلم السهرة",
+	"كرة القدم: الدوري المصري الممتاز", "وثائقي: أسرار البحار", "حوار مفتوح", "الطقس"};
+
+template <typename T, size_t N> constexpr size_t count(T (&)[N]) { return N; }
+std::string clock(int minutes)
+{
+	char text[8];
+	std::snprintf(text, sizeof(text), "%02d:%02d", (minutes / 60) % 24, minutes % 60);
+	return text;
+}
+std::string number(int value)
+{
+	return std::to_string(value);
+}
+
+const eRect INFOBAR(40, 470, 1200, 220);
+const eRect PICON(60, 490, 160, 90);
+const eRect PROGRESS(340, 588, 620, 6);
+const eRect CHANNELLIST(60, 60, 820, 600);
+const int CHANNEL_ROW = 50, CHANNEL_ROWS = 12;
+const eRect EPGLIST(60, 60, 1160, 600);
+const int EPG_ROW = 60, EPG_ROWS = 10;
+
+struct TextWorkloads {
+	ePtr<gFont> small, regular, large, bold, arabic;
+	std::vector<Labels> infobar, channelPages, epgPages, descriptions, arabicPages;
+	std::vector<std::vector<Labels>> channelRows; // [page][row]
+
+	TextWorkloads()
+	{
+		small = new gFont("Regular", 22);
+		regular = new gFont("Regular", 28);
+		large = new gFont("Regular", 34);
+		bold = new gFont("Bold", 34);
+		arabic = new gFont("Arabic", 30);
+		const int channels = count(CHANNELS), events = count(EVENTS);
+		for (int c = 0; c < channels; ++c) {
+			const int now = 20 * 60 + 15 - (c * 7) % 50, next = now + 45 + (c * 13) % 60;
+			Labels l;
+			l.push_back({eRect(230, 490, 70, 40), number(c + 1), regular, RIGHT, 0, TEXT});
+			l.push_back({eRect(310, 490, 560, 40), CHANNELS[c], bold, LEFT, 2, TEXT});
+			l.push_back({eRect(900, 488, 160, 30), "Di, 16.12.", small, RIGHT, 0, TEXT});
+			l.push_back({eRect(1070, 484, 150, 40), "20:15", large, RIGHT, 2, TEXT});
+			l.push_back({eRect(230, 545, 100, 36), clock(now), regular, LEFT, 0, TEXT});
+			l.push_back({eRect(340, 545, 620, 36), EVENTS[c % events], regular, TITLE, 0, TEXT});
+			l.push_back({eRect(980, 545, 130, 36), "+" + number(next - 20 * 60 - 15) + " min", regular, RIGHT, 0, TEXT});
+			l.push_back({eRect(230, 600, 100, 36), clock(next), regular, LEFT, 0, TEXT});
+			l.push_back({eRect(340, 600, 620, 36), EVENTS[(c * 7 + 3) % events], regular, TITLE, 0, TEXT});
+			l.push_back({eRect(980, 600, 130, 36), number(30 + (c * 17) % 90) + " min", regular, RIGHT, 0, TEXT});
+			const char* const buttons[] = {"Audio", "Untertitel", "Timeshift", "Erweiterungen"};
+			for (int b = 0; b < 4; ++b)
+				l.push_back({eRect(80 + b * 280, 650, 250, 30), buttons[b], small, LEFT, 0, TEXT});
+			l.push_back({eRect(60, 590, 160, 26), "SNR 87%  AGC 64%", small, LEFT, 0, TEXT});
+			l.push_back({eRect(1120, 545, 100, 30), "HD 16:9", small, RIGHT, 0, TEXT});
+			l.push_back({eRect(1120, 600, 100, 30), c % 3 ? "DD 5.1" : "Stereo", small, RIGHT, 0, TEXT});
+			l.push_back({eRect(800, 650, 420, 30), "DVB-S2  11494 H  22000  2/3  19.2°E", small, RIGHT, 0, TEXT});
+			infobar.push_back(l);
+		}
+		// Channel list pages and their rows: number, name, event and remaining time.
+		for (int page = 0; page * CHANNEL_ROWS < channels; ++page) {
+			Labels pageLabels;
+			std::vector<Labels> rows;
+			for (int i = 0; i < CHANNEL_ROWS; ++i) {
+				const int c = (page * CHANNEL_ROWS + i) % channels;
+				const int y = CHANNELLIST.y() + i * CHANNEL_ROW;
+				Labels row = {{eRect(70, y, 60, CHANNEL_ROW), number(c + 1), regular, RIGHT, 0, TEXT},
+					{eRect(145, y, 300, CHANNEL_ROW), CHANNELS[c], regular, TITLE, 0, TEXT},
+					{eRect(455, y, 320, CHANNEL_ROW), EVENTS[(c * 3) % events], small, TITLE, 0, TEXT},
+					{eRect(780, y, 95, CHANNEL_ROW), "+" + number(5 + (c * 11) % 80) + " min", small, RIGHT, 0, TEXT}};
+				pageLabels.insert(pageLabels.end(), row.begin(), row.end());
+				rows.push_back(row);
+			}
+			channelPages.push_back(pageLabels);
+			channelRows.push_back(rows);
+		}
+		// One channel's EPG list, ten events per page.
+		for (int page = 0; page < 6; ++page) {
+			Labels l;
+			for (int i = 0; i < EPG_ROWS; ++i) {
+				const int e = page * EPG_ROWS + i, start = 6 * 60 + e * 35;
+				const int y = EPGLIST.y() + i * EPG_ROW;
+				l.push_back({eRect(70, y, 160, EPG_ROW), (e % 7 ? "Di " : "Mi ") + clock(start), regular, LEFT, 0, TEXT});
+				l.push_back({eRect(240, y, 840, EPG_ROW), EVENTS[(e * 5) % events], regular, TITLE, 0, TEXT});
+				l.push_back({eRect(1090, y, 120, EPG_ROW), number(25 + (e * 13) % 95) + " min", small, RIGHT, 0, TEXT});
+			}
+			epgPages.push_back(l);
+		}
+		// Event descriptions of about 1,400 characters, wrapped.
+		const int sentences = count(SENTENCES);
+		for (int e = 0; e < 6; ++e) {
+			std::string text;
+			for (int i = 0; text.size() < 1400; ++i)
+				text += std::string(SENTENCES[(e * 5 + i * 7) % sentences]) + " ";
+			Labels l = {{eRect(60, 60, 1160, 44), EVENTS[(e * 9) % events], bold, TITLE, 0, TEXT},
+				{eRect(60, 110, 1160, 32), "Di, 16.12.  " + clock(20 * 60 + 15 + e * 30) + " - " + clock(21 * 60 + 45 + e * 30) + "  ·  " + CHANNELS[e],
+					small, LEFT, 0, TEXT},
+				{eRect(60, 150, 1160, 500), text, regular, WRAPPED, 0, TEXT}};
+			descriptions.push_back(l);
+		}
+		// An Arabic channel list: shaped, right-to-left text.
+		const int arabicChannels = count(ARABIC_CHANNELS), arabicEvents = count(ARABIC_EVENTS);
+		for (int page = 0; page < 3; ++page) {
+			Labels l;
+			for (int i = 0; i < CHANNEL_ROWS; ++i) {
+				const int c = (page * 5 + i) % arabicChannels;
+				const int y = CHANNELLIST.y() + i * CHANNEL_ROW;
+				l.push_back({eRect(500, y, 370, CHANNEL_ROW), ARABIC_CHANNELS[c], arabic, RIGHT, 0, TEXT});
+				l.push_back({eRect(70, y, 420, CHANNEL_ROW), ARABIC_EVENTS[(c + page) % arabicEvents], arabic, RIGHT | gPainter::RT_ELLIPSIS, 0, TEXT});
+			}
+			arabicPages.push_back(l);
+		}
+	}
+};
+TextWorkloads* s_text;
+
+// withText=false paints the same widgets without their text, to separate the
+// cost of text from the rest of the paint.
+void paintLabels(Renderer& r, const Labels& labels, bool withText = true)
+{
+	for (const Label& l : labels) {
+		r.clip(l.area);
+		if (!withText)
+			continue;
+		r.font(l.font);
+		r.text(l.area, l.text.c_str(), l.colour, l.flags, l.border);
+	}
+}
+void paintInfobar(Renderer& r, const Labels& labels, bool withText = true)
+{
+	r.clip(INFOBAR);
+	r.rectangle(INFOBAR, ROW, 16, {rgb(0x404040), rgb(0x202020)});
+	r.blit(s_content->picture, PICON, gPixmap::blitScale | gPixmap::blitAlphaBlend);
+	r.fill(PROGRESS, BAR);
+	paintLabels(r, labels, withText);
+}
+void paintChannelRow(Renderer& r, const Labels& labels, int index, bool selected, bool withText = true)
+{
+	const eRect area(CHANNELLIST.x(), CHANNELLIST.y() + index * CHANNEL_ROW, CHANNELLIST.width(), CHANNEL_ROW);
+	r.clip(area);
+	r.fill(area, selected ? BAR : BACKGROUND);
+	paintLabels(r, labels, withText);
+}
+void paintChannelPage(Renderer& r, const Labels& labels, bool withText = true)
+{
+	r.clip(CHANNELLIST);
+	r.fill(CHANNELLIST, BACKGROUND);
+	paintLabels(r, labels, withText);
+}
+void paintScreenLabels(Renderer& r, const Labels& labels, const eRect& window, bool withText = true)
+{
+	r.clip(window);
+	r.fill(window, BACKGROUND);
+	paintLabels(r, labels, withText);
+}
+// The layout gDC::exec does for renderText, without ellipsis and drawing.
+void layoutLabels(const Labels& labels)
+{
+	for (const Label& l : labels) {
+		ePtr<eTextPara> para = new eTextPara(l.area);
+		para->setFont(l.font);
+		para->renderString(l.text.c_str(), (l.flags & gPainter::RT_WRAP) ? RS_WRAP : 0, l.border);
+		para->realign((l.flags & gPainter::RT_HALIGN_RIGHT) ? eTextPara::dirRight : eTextPara::dirLeft);
+		(void)para->getBoundBox();
+	}
 }
 #endif
 
@@ -1215,10 +1436,13 @@ bool scenePath(Renderer& r)
 	return scene;
 }
 
-#ifdef FRAMEFLOW_PROFILE
-// Warm steady-state scenarios. Each measured unit is wrapped in a KHR_debug
-// group named "<scenario> <n>" so the GL trace can be split the same way;
-// heap allocations are counted here per unit.
+#if defined(FRAMEFLOW_PROFILE) || defined(FRAMEFLOW_TIME)
+// Warm steady-state scenarios. PROFILE wraps each measured unit in a KHR_debug
+// group named "<scenario> <n>" so the GL trace can be split the same way, and
+// counts heap allocations per unit. TIME measures the CPU time of the calling
+// thread per unit. llvmpipe rasterizes on its own threads (LP_NUM_THREADS),
+// so this is gEGLDC, gDC, text layout and the GL driver front end, without
+// pixel filling. GL work is finished before each unit.
 using DebugGroupPush = void (*)(GLenum, GLuint, GLsizei, const char*);
 using DebugGroupPop = void (*)();
 DebugGroupPush s_push;
@@ -1227,10 +1451,30 @@ DebugGroupPop s_pop;
 struct Scenario {
 	const char* name;
 	unsigned long units = 0, count = 0, bytes = 0, maxCount = 0;
+	std::vector<double> us;
 };
 std::vector<Scenario> s_scenarios;
 FILE* s_sites;
 
+#ifdef FRAMEFLOW_TIME
+double threadUs()
+{
+	timespec ts;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+	return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
+}
+template <typename F> void measure(Scenario& scenario, F&& unit)
+{
+	glFinish();
+	const double start = threadUs();
+	unit();
+	scenario.us.push_back(threadUs() - start);
+	++scenario.units;
+}
+void dumpSites(const char*) {}
+const int s_repeat = 3;
+#else
+const int s_repeat = 1;
 template <typename F> void measure(Scenario& scenario, F&& unit)
 {
 	const std::string label = std::string(scenario.name) + " " + std::to_string(scenario.units);
@@ -1260,6 +1504,7 @@ void dumpSites(const char* scenario)
 	}
 	profile::siteCount = 0;
 }
+#endif
 
 // Runs a scenario: warmup units first, then measured ones.
 template <typename F> void scenario(const char* name, int warmup, int measured, F&& unit)
@@ -1268,10 +1513,59 @@ template <typename F> void scenario(const char* name, int warmup, int measured, 
 	Scenario& current = s_scenarios.back();
 	for (int i = 0; i < warmup; ++i)
 		unit([](auto&& f) { f(); });
-	for (int i = 0; i < measured; ++i)
+	for (int i = 0; i < measured * s_repeat; ++i)
 		unit([&](auto&& f) { measure(current, f); });
 	dumpSites(name);
 }
+
+#ifdef FRAMEFLOW_TEXT
+// Each text scene also runs without its text ("-notext") and as layout only
+// ("-layout", no GL), so a scene's text cost and its layout share can be
+// read off. Units cycle through the data as a viewer would: every zap,
+// page or event brings new text; reshow and move repaint unchanged text.
+void textScenarios(Renderer& r)
+{
+	fontRenderClass::getInstance()->AddFont("data/fonts/LiberationSans-Bold.ttf", "Bold", 100);
+	fontRenderClass::getInstance()->AddFont("data/fonts/ae_AlMateen.ttf", "Arabic", 100);
+	static TextWorkloads workloads;
+	s_text = &workloads;
+	const TextWorkloads& t = workloads;
+	static std::vector<std::string> names;
+	names.reserve(64);
+	auto scene = [&](const std::string& name, const std::vector<Labels>& set, auto paint) {
+		const char* const suffixes[] = {"", "-notext", "-layout"};
+		for (int mode = 0; mode < 3; ++mode) {
+			names.push_back(name + suffixes[mode]);
+			size_t i = 0;
+			scenario(names.back().c_str(), 6, 50, [&](auto&& m) {
+				const Labels& l = set[i++ % set.size()];
+				if (mode == 2)
+					m([&] { layoutLabels(l); });
+				else
+					m([&] { paint(l, mode == 0); r.flush(); });
+			});
+		}
+	};
+	const std::vector<Labels> sameInfobar = {t.infobar[0]};
+	scene("infobar-zap", t.infobar, [&](const Labels& l, bool text) { paintInfobar(r, l, text); });
+	scene("infobar-reshow", sameInfobar, [&](const Labels& l, bool text) { paintInfobar(r, l, text); });
+	scene("channellist-page", t.channelPages, [&](const Labels& l, bool text) { paintChannelPage(r, l, text); });
+	// A selection move repaints the old and the new row; the text is unchanged.
+	std::vector<Labels> moves;
+	for (int i = 0; i < CHANNEL_ROWS; ++i)
+		moves.push_back(t.channelRows[0][i]);
+	int selected = 0;
+	scene("channellist-move", moves, [&](const Labels& l, bool text) {
+		const int from = selected, to = (selected + 1) % CHANNEL_ROWS;
+		paintChannelRow(r, t.channelRows[0][from], from, false, text);
+		paintChannelRow(r, l, to, true, text);
+		selected = to;
+	});
+	scene("epglist-page", t.epgPages, [&](const Labels& l, bool text) { paintScreenLabels(r, l, EPGLIST, text); });
+	scene("epg-description", t.descriptions, [&](const Labels& l, bool text) { paintScreenLabels(r, l, EPGLIST, text); });
+	scene("arabic-list-page", t.arabicPages, [&](const Labels& l, bool text) { paintChannelPage(r, l, text); });
+}
+#endif
 
 void profileScenarios(Renderer& r)
 {
@@ -1287,6 +1581,8 @@ void profileScenarios(Renderer& r)
 #ifdef FRAMEFLOW_TEXT
 	if (textReady())
 		scenario("text-list-repaint", 5, 50, [&](auto&& m) { m([&] { paintTextList(r, 0); r.flush(); }); });
+	if (textReady())
+		textScenarios(r);
 #endif
 	// One gesture over three rows, down and back; every animation frame.
 	int at = 0;
@@ -1341,9 +1637,18 @@ int runProfile(Renderer& r, const char* sitesPath)
 	s_sites = std::fopen(sitesPath, "w");
 	if (!s_sites)
 		return 1;
-	s_scenarios.reserve(16);
+	s_scenarios.reserve(64);
 	profileScenarios(r);
 	std::fclose(s_sites);
+#ifdef FRAMEFLOW_TIME
+	// scenario, units, median and 90th percentile CPU microseconds per unit
+	for (auto& s : s_scenarios) {
+		std::sort(s.us.begin(), s.us.end());
+		if (!s.us.empty())
+			std::printf("time\t%s\t%lu\t%.1f\t%.1f\n", s.name, s.units, s.us[s.us.size() / 2], s.us[s.us.size() * 9 / 10]);
+	}
+	return 0;
+#endif
 	std::printf("%-22s %6s %10s %10s %8s\n", "scenario", "units", "allocs/u", "bytes/u", "max");
 	for (const auto& s : s_scenarios)
 		std::printf("%-22s %6lu %10.2f %10.1f %8lu\n", s.name, s.units, s.units ? (double)s.count / s.units : 0.0,
@@ -1397,7 +1702,7 @@ int main(int argc, char** argv)
 	Content content;
 	s_content = &content;
 	std::printf("renderer path: %s\n", expectScene ? "scene framebuffer" : "preserved-swap damage");
-#ifdef FRAMEFLOW_PROFILE
+#if defined(FRAMEFLOW_PROFILE) || defined(FRAMEFLOW_TIME)
 	if (argc > 2 && std::string(argv[1]) == "--profile")
 		return runProfile(r, argv[2]);
 #else
