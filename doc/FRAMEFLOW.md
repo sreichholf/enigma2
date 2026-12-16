@@ -23,8 +23,9 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Reuse of font wrappers | FrameFlow commit, to split into a PR |
 | Font registrations kept alive while laid-out text uses them | FrameFlow commit, to split into a PR with the font wrappers |
 | Reuse of blit texture filters | FrameFlow commit, to split into a PR |
-| Reuse of text layout buffers | FrameFlow commit, to split into a PR |
+| Reuse of text layout buffers | Dropped (`287fe3854b`): no measurable gain in timing |
 | Glyph atlas keys from glyph identity | FrameFlow commit, to split into a PR |
+| Bordered glyph bitmaps cached per font wrapper | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -156,9 +157,9 @@ return to legacy cadence and full listbox captures.
 - [x] Reuse the text blit clip across labels and glyph passes.
 - [x] Reuse `Font` wrappers across compatible font lookups.
 - [x] Keep font registrations alive while laid-out text still uses them.
-- [x] Reuse the decoded text and glyph storage for warm labels. Timing shows no measurable gain; candidate to drop.
+- [ ] ~~Reuse the decoded text and glyph storage for warm labels.~~ Dropped: timing showed no measurable gain.
 - [x] Key the glyph atlas by font, size, glyph index and border instead of hashing each glyph's pixels per draw.
-- [ ] Cache rasterized fill and stroked border glyphs per font wrapper instead of on every layout.
+- [x] Cache rasterized fill and stroked border glyphs per font wrapper instead of on every layout.
 - [ ] Measure ellipsis from one layout instead of laying the string out per shortening step.
 - [ ] Then measure a cache of laid-out paragraphs for unchanged text (infobar reshow, list moves).
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
@@ -343,8 +344,9 @@ the one-pass corner commit:
    removes redundant minification and magnification updates. Texture binds,
    active texture and blend function remain candidates for profiling.
 9. Text (all lists and labels, moderate risk) — the GL side already
-   batches eight strings into two text draws. Reuse of clips, font wrappers
-   and layout buffers leaves one paragraph allocation per warm label.
+   batches eight strings into two text draws. Reuse of clips and font
+   wrappers leaves three allocations per warm label (paragraph and two
+   layout buffers); retaining the buffers was measured and dropped.
 
 Not covered: pixmaps from files, palettes, borders without radius, lines,
 spinners; real drivers, where the cost per call differs; timing.
@@ -406,9 +408,11 @@ Both llvmpipe paths produced the same allocation profile per warm eight-label re
 | Text clip reuse (`cb43cd3a21`) | 32 | 7,776 |
 | Font wrapper reuse (`bfb72f8b10`) | 24 | 6,944 |
 | Baseline with review fixes (`5069262c0e`) | 24 | 6,944 |
-| Layout buffer reuse (`b2464f9054`) | 8 | 1,664 |
+| Layout buffer reuse (`b2464f9054`, later dropped) | 8 | 1,664 |
 
-The warmed workload makes one paragraph allocation per label. The repaint
+With layout buffer reuse the warmed workload made one paragraph allocation
+per label. TV scene timing showed no measurable gain, so it was reverted
+(`287fe3854b`). The repaint
 made 49 GL/EGL calls on the preserved path and 67 on the scene path at each
 revision. Longer inputs, additional live paragraphs and shaping buffers can
 still allocate.
@@ -476,6 +480,18 @@ identity key, median of 3 rounds:
 Layout-only times are unchanged, as expected. The infobar gains least
 because its border stroking (plan step 2) dominates.
 
+Bordered glyph bitmaps per font wrapper (`899073c214`), paint µs, before →
+after, median of 3 rounds:
+
+| Scene | Preserved | Scene path |
+| --- | ---: | ---: |
+| Infobar zap | 1,269 → 631 (−50%) | 1,749 → 1,073 (−39%) |
+| Infobar reshow | 1,516 → 596 (−61%) | 1,960 → 1,076 (−45%) |
+| Infobar layout only | 639 → 52 | 601 → 49 |
+
+Scenes without bordered text do not use the changed code; their changes are
+noise (the scene path's text-free runs were 5–15% slower in the same round).
+
 #### Text plan
 
 Agreed from the text timing. One commit per step, each timed with `TIME=1`
@@ -511,6 +527,25 @@ before and after and checked for identical readbacks.
 
 Record revision, change, risk, affected paths, checks, before/after metrics
 and remaining uncertainty here. Hardware results are currently unverified.
+
+- Bordered glyph cache (moderate, shared; `899073c214`) — each `Font`
+  wrapper keeps the rasterized fill and stroked border bitmap per border
+  width and glyph index, up to 512 entries; glyphs past that own copies as
+  before. Glyphs mark shared images, so `eTextPara::clear` skips them and
+  `~Font` frees them; glyphs keep their wrapper alive. The cache is touched
+  only in `appendGlyph` under the font lock. Failed bordered glyphs now free
+  their partial images. All 103 readbacks of both renderer paths matched
+  the previous build byte for byte. A new software test redraws a bordered
+  paragraph after its sibling is freed and its wrapper evicted, and fills a
+  wrapper past its limit through border widths. Under ASan the full
+  preserved run is clean; freeing shared images in `clear` instead makes it
+  fail with a double free in `~Font`. All 40 renderer cases, the syntax
+  configurations and both GLES shader variants passed. Infobar paints fell
+  39–61% on the host. Memory per bordered glyph is its two bitmaps (about
+  2–3 KB at 34 px); receiver behaviour remains unverified.
+- Glyph atlas key fix (`df6794f3cd`, fixup) — large glyphs the bitmap cache
+  rejects are rendered directly from the face with other load flags than a
+  bordered fill, so they get their own key source.
 
 - Glyph atlas keys (low, GLES text; `19f428653c`) — `eTextPara::blit` passes
   a key built from the registration serial, pixel width and height, glyph
