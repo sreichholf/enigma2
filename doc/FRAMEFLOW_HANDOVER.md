@@ -169,6 +169,12 @@ paint, 29% of timed user CPU samples were under ellipsis and 17% under
 glyph drawing. The rerun after the correctness fix measured 30% and 15%,
 respectively. The full breakdown is in FRAMEFLOW.md.
 
+Seven interleaved before/after pairs on Iris Xe showed no consistent
+slowdown in channel-list page or infobar zap. The synthetic 719 px tabbed
+label paint cost a median 95.6 µs extra per paint with the corrected
+build, which fits the additional character. Both ordinary TV scenes are
+ready for receiver timing.
+
 ## Remaining roadmap
 
 1. **State cleanups**:
