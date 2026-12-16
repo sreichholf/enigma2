@@ -1,6 +1,6 @@
 # FrameFlow handover
 
-State as of `feature/frameflow` @ `da2eac1330`, December 2026.
+The first handover covered `feature/frameflow` at `da2eac1330` in December 2026.
 The detailed record is `doc/FRAMEFLOW.md`: upstream status, roadmap, host profile and evidence log. Read it first.
 
 ## Repositories and branches
@@ -49,7 +49,7 @@ BUILD_CHECK=1 GLES_CHECK=1 RENDER_CHECK=1 PROFILE=1 PROFILE_DIR=/some/dir sh tes
 
 Expect:
 - exit 0;
-- 32 `ok` lines: 16 renderer tests on each of the two paths;
+- 36 `ok` lines with the text dependencies installed, 18 renderer tests per path;
 - `GLES2/GLES3 shader output OK`;
 - `10000 in-place single rectangle clips: 0 allocations`.
 
@@ -104,12 +104,12 @@ GL calls per unit, `8.0-next` → now:
 | --- | --- | --- | --- |
 | Preserved | list repaint | 30 | 24 |
 | Preserved | rounded list | 687 | 160 |
-| Preserved | icon list | 318 | 190 |
+| Preserved | icon list | 318 | 172 |
 | Preserved | text list | 61 | 49 |
 | Preserved | glide frame | 85 | 40 |
 | Scene | list repaint | 170 | 77 |
 | Scene | rounded list | 856 | 214 |
-| Scene | icon list | 548 | 280 |
+| Scene | icon list | 548 | 191 |
 | Scene | text list | 273 | 126 |
 | Scene | glide frame | 88 | 41 |
 | Scene | window fade frame | 78 | 36 |
@@ -131,6 +131,8 @@ Device numbers: none yet. On receivers, the `[e2egl:frame]` trace logs `rect_us`
 - Scene framebuffer state across paint opcodes (`e1ba69e623`), with the `GEGLDC_CHECK_STATE` debug check. Scene paints: list 77 → 42, icons 280 → 209, text 126 → 67, rounded 214 → 178.
 - Paint clip reuse (`8628ccde6b`), text blit clip reuse (`cb43cd3a21`), font wrapper reuse (`bfb72f8b10`).
 - Font registration lifetime fix (`d2fd4e65b3`): laid-out text no longer reads a freed `fontListEntry` after an alias is re-registered or fonts are cleared.
+- Blit texture filters (`cf182adf46`) remove 18 GL calls from each warm icon-list repaint on both paths.
+- Text layout buffers (`b2464f9054`) reduce an eight-label repaint from 24 to 8 renderer allocations.
 - Each change had an independent review with no correctness findings. Open diagnostic note: with the per-opcode error drain gone, an unchecked draw error is first logged at the next text atlas upload or text batch.
 
 ## Proposed upstream split (not yet agreed)
@@ -143,10 +145,9 @@ Three PRs against `8.0-next`, each applies on its own (tests and docs excluded):
 ## Remaining roadmap
 
 1. **State cleanups**:
-   - 2 `glTexParameteri` per blit;
    - redundant `glBlendFuncSeparate` (8 per rounded paint);
    - redundant `glDisable(GL_BLEND)` and `glActiveTexture`.
-2. **Text layout allocations**: the paragraph and its two layout buffers, three allocations per label.
+2. **Text layout allocations**: one paragraph allocation per warm label. Larger and shaped inputs can still allocate layout storage.
 3. **Batch rounded rectangles across shapes**, with rect parameters as vertex attributes. Only if devices still show the cost.
 4. **Device verification** of every change above on receivers; all numbers so far are host llvmpipe.
 5. **Gotchas from the VAO work**:

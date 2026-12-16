@@ -23,6 +23,7 @@ go upstream as small dedicated PRs, and the evidence log marks each one.
 | Reuse of font wrappers | FrameFlow commit, to split into a PR |
 | Font registrations kept alive while laid-out text uses them | FrameFlow commit, to split into a PR with the font wrappers |
 | Reuse of blit texture filters | FrameFlow commit, to split into a PR |
+| Reuse of text layout buffers | FrameFlow commit, to split into a PR |
 | TestLab metrics, event pacing, damage experiments, GPU timing, renderer tests | FrameFlow only |
 
 ## Engineering contract
@@ -154,7 +155,7 @@ return to legacy cadence and full listbox captures.
 - [x] Reuse the text blit clip across labels and glyph passes.
 - [x] Reuse `Font` wrappers across compatible font lookups.
 - [x] Keep font registrations alive while laid-out text still uses them.
-- [ ] Reduce the two remaining layout buffer allocations per `renderText`.
+- [x] Reuse the decoded text and glyph storage for warm labels.
 - [ ] Reduce redundant geometry, invalidation, text layout, locking and wakeups where equivalent.
 - [ ] Preserve dispatch thresholds, callbacks, painter semantics and resource lifetime. Measure the gain.
 
@@ -337,9 +338,8 @@ the one-pass corner commit:
    removes redundant minification and magnification updates. Texture binds,
    active texture and blend function remain candidates for profiling.
 9. Text (all lists and labels, moderate risk) — the GL side already
-   batches eight strings into two text draws. The clip and font changes
-   remove four allocations per warm label. The paragraph and two layout
-   buffers account for the remainder.
+   batches eight strings into two text draws. Reuse of clips, font wrappers
+   and layout buffers leaves one paragraph allocation per warm label.
 
 Not covered: pixmaps from files, palettes, borders without radius, lines,
 spinners; real drivers, where the cost per call differs; timing.
@@ -391,7 +391,7 @@ uses warm single-rectangle clips. The multi-band
 intersection can still allocate a temporary region for the clipping
 rectangle.
 
-#### Text blit clip and font wrapper reuse
+#### Text blit clip, font wrapper and layout buffer reuse
 
 Both llvmpipe paths produced the same allocation profile per warm eight-label repaint.
 
@@ -400,10 +400,13 @@ Both llvmpipe paths produced the same allocation profile per warm eight-label re
 | Before text changes (`a29077650f`) | 56 | 8,288 |
 | Text clip reuse (`cb43cd3a21`) | 32 | 7,776 |
 | Font wrapper reuse (`bfb72f8b10`) | 24 | 6,944 |
+| Baseline with review fixes (`5069262c0e`) | 24 | 6,944 |
+| Layout buffer reuse (`b2464f9054`) | 8 | 1,664 |
 
-The paragraph and its two layout buffers account for three allocations per
-label. The repaint made 49 GL/EGL calls on the preserved path and 67 on the
-scene path at each revision.
+The warmed workload makes one paragraph allocation per label. The repaint
+made 49 GL/EGL calls on the preserved path and 67 on the scene path at each
+revision. Longer inputs, additional live paragraphs and shaping buffers can
+still allocate.
 
 #### Blit texture filtering
 
@@ -568,6 +571,7 @@ and remaining uncertainty here. Hardware results are currently unverified.
   fixed code is clean. All 32 renderer cases passed. Text paint GL calls
   (49/67) and allocations (62 per unit) are unchanged. The font wrapper test
   now restores the forced replacement glyphs and the registered fonts.
+
 - Blit texture filters (low to moderate, GLES; `cf182adf46`) — track 64
   recent filter settings in the texture manager. Deletion invalidates the
   texture name. Graphics release, context reset and callbacks dispatched
@@ -576,6 +580,20 @@ and remaining uncertainty here. Hardware results are currently unverified.
   replacement on both paths. All 91 existing RGB readbacks matched the
   baseline. GLES2, GLES3 and DreamNextGen passed syntax checks. Receiver
   behavior and timing remain unverified.
+
+- Text layout buffers (moderate, shared; `b2464f9054`) — retain decoder
+  storage for inputs up to 1,024 bytes and one empty glyph buffer with
+  capacity of up to 1,024 entries. Together they retain up to 80 KiB of
+  CPU memory on the x86-64 host, plus vector bookkeeping. A live paragraph
+  owns its glyphs. Destruction clears glyphs and font references before
+  returning reusable storage under the FreeType lock. A regression test
+  redraws a live styled, shaped and wrapped paragraph after a
+  1,400-character layout and a short layout. Its bounds and pixels matched
+  on both paths. With texture filtering and layout reuse integrated, all
+  six syntax configurations, both GLES shader variants and all 36 renderer
+  cases passed. The baseline and integrated builds produced byte-identical
+  readbacks for all 97 frames, including both new tests. Receiver behavior
+  and timing remain unverified.
 
 - GPU timing (moderate, opt-in GLES TestLab) — timed only event composition
   with a bounded query ring. Tested extension dispatch on llvmpipe for both
