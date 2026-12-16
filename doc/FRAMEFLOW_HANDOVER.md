@@ -157,6 +157,11 @@ The preserved correctness path passed 20 tests before the longest-prefix
 ellipsis assertion failed at `tests/frameflow/renderer.cpp:932`. The
 runner stopped before scene-path correctness.
 
+Initial Iris Xe CPU stacks for channel-list page and infobar zap show
+Mesa driver work in fill flushes called by text flushes. The captures pool
+the three timing variants. Isolate the timed paints before using samples to
+choose between glyph-path trims and batching changes.
+
 ## Remaining roadmap
 
 1. **State cleanups**:
