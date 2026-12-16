@@ -732,6 +732,20 @@ and remaining uncertainty here. Receiver results are currently unverified.
   A same-host rerun on private Xvfb with llvmpipe (LLVM 22.1.2) also
   passed 20 tests and failed at line 932 before scene-path correctness.
 
+- Ellipsis with layout controls (shared renderer code). In the Bold 28
+  regression case, a 719 px box returned a 703 px prefix ending at a tab.
+  The next prefix included an additional `a` and fit at exactly 719 px.
+  Tabs move the pen without contributing a glyph to the prefix estimate.
+  Newlines reset the pen, so an over-wide candidate can be followed by a
+  longer fitting one. The fix checks actual layouts from longest to
+  shortest for strings containing those controls. Both renderer paths
+  passed all 21 checks on Iris Xe and all 21 on llvmpipe.
+  The isolated Iris Xe channel-list rerun retained 4,008 timed samples.
+  Ellipsis accounted for 1,183 (30%) and glyph drawing for 616 (15%),
+  versus 29% and 17% before the fix. The single profiled median moved
+  from 409.4 to 468.9 µs in separate runs. Use interleaved timing before
+  attributing that difference to the fix.
+
 - Ellipsis from one layout (moderate, shared; `6c4266c88c`) —
   `shortenWithEllipsis` lays the text out once and, if it fits, renderText
   draws that layout when there is no border or marking. Otherwise
