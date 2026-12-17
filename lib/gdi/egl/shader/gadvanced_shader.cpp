@@ -536,12 +536,16 @@ void gAdvancedShader::drawAdvancedRect(float x, float y, float width, float heig
 	}
 
 	bindVAO();
-	if (vertex_count > m_vbo_vertices) {
-		// The vertex array refers to the buffer object, not its storage.
-		m_vbo_vertices = std::max(vertex_count, m_vbo_vertices * 2);
-		glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 2 * m_vbo_vertices, nullptr, GL_DYNAMIC_DRAW);
+	// Every upload replaces the whole buffer. Mali stalls on a partial update
+	// of a buffer an earlier draw still reads; a full update is renamed.
+	// The vertex array refers to the buffer object, not its storage.
+	const GLsizeiptr bytes = sizeof(float) * 2 * vertex_count;
+	if (vertex_count != m_vbo_vertices) {
+		m_vbo_vertices = vertex_count;
+		glBufferData(GL_ARRAY_BUFFER, bytes, vertices, GL_DYNAMIC_DRAW);
+	} else {
+		glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, vertices);
 	}
-	glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(float) * 2 * vertex_count, vertices);
 	if (replaceCoverage) {
 		// Legacy rounded fills replace RGBA, interpolating with the destination
 		// only at the antialiased edge. Source-over would make stacked panels opaque.
