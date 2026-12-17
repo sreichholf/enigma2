@@ -649,6 +649,9 @@ GLuint gTextureManager::createTextureFromSurface(gUnmanagedSurface* surface) {
 	// opcode. Release it before allocating its replacement, also with an empty cache.
 	processDeletions();
 
+	// Keep earlier rendering errors separate from a new texture upload.
+	while (glGetError() != GL_NO_ERROR) {
+	}
 	GLuint texture_id = createSharedNativeTarget(surface);
 	if (texture_id != 0)
 		return texture_id;
