@@ -18,7 +18,7 @@ private:
 	gVertexArray m_vertex_array;
 	void setAttributes();
 	GLuint m_vbo;
-	int m_vbo_vertices; // capacity of m_vbo in vertices
+	int m_vbo_vertices; // size of m_vbo in vertices
 
 	GLint m_projection_location;
 	GLint m_rect_size_location;
