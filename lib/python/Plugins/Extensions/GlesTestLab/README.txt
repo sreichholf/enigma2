@@ -28,6 +28,10 @@ glFinish after the scene, 4 adds a CPU sleep inside the scene query as a
 control, 0x100/0x200/0x400/0x800/0x1000 skip solid fills, the advanced
 (rounded/gradient/border) shader, text, texture blits and the final copy,
 N << 16 adds N invisible full-frame fills. Skips break the picture on purpose.
+The renderer JSON names the timer state in gpuFrameTimer. The dm900 driver
+does not offer time-elapsed queries; there, probe 2 measures the GPU instead:
+sceneFinishUs is the wall time of a glFinish after the scene, finishUs the
+glFinish the Broadcom path does after the copy to the window surface.
 
 Eight pages cover 8-bit palette alpha-test/blending, real 32-bit CPU/hardware
 surfaces, opaque/transparent fills, selected rounded-corner masks and borders,
