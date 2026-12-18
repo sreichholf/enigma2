@@ -2989,7 +2989,7 @@ bool gEGLDC::presentSceneFramebuffer() {
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		} else
 #endif
-			drawCopiedFrameTexture(m_scene_frame_texture, full_frame, full_frame, 1.0f, false);
+			drawSceneCopy(full_frame);
 	}
 	glDisable(GL_BLEND);
 #ifdef HAVE_DREAMBCM_EGL
@@ -3120,6 +3120,20 @@ void gEGLDC::verifySceneCopy() {
 	m_frame_stats.frame_copy_draws -= gRenderProbing(probeCopyBlit) ? 0 : 1;
 }
 #endif
+
+void gEGLDC::drawSceneCopy(const eRect& full_frame) {
+	const eRect dst = osdDestinationSurface();
+	if (dst.width() == m_scene_frame_width && dst.height() == m_scene_frame_height) {
+		e2eglScopedTimer timer(m_frame_stats.copy_us);
+		glDisable(GL_BLEND);
+		if (m_texture_shader.drawFrameCopy(m_scene_frame_texture, dst.x(), surfaceHeight() - (dst.y() + dst.height()))) {
+			++m_frame_stats.frame_copy_draws;
+			m_frame_stats.frame_copy_pixels += rectPixels(full_frame);
+			return;
+		}
+	}
+	drawCopiedFrameTexture(m_scene_frame_texture, full_frame, full_frame, 1.0f, false);
+}
 
 bool gEGLDC::beginSceneFramebufferAnimation() {
 	if (!sceneFramebufferActive() || m_scene_animation_old_valid || !m_scene_frame_valid)

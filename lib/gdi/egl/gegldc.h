@@ -397,6 +397,7 @@ private:
 	void applyWindowViewport();
 	void clearSceneFramebuffer();
 	bool presentSceneFramebuffer();
+	void drawSceneCopy(const eRect& full_frame);
 #if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
 	void drawSceneCopySimple(bool filtered);
 	void verifySceneCopy();
