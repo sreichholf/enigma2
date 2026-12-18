@@ -397,6 +397,9 @@ private:
 	void applyWindowViewport();
 	void clearSceneFramebuffer();
 	bool presentSceneFramebuffer();
+#if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
+	void drawSceneCopySimple();
+#endif
 	bool beginSceneFramebufferAnimation();
 	void finishSceneFramebufferAnimation();
 	bool swapWindowFramebuffer();

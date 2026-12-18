@@ -2952,17 +2952,47 @@ bool gEGLDC::presentSceneFramebuffer() {
 #else
 	bindWindowFramebuffer();
 	glDisable(GL_SCISSOR_TEST);
-	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-	glClear(GL_COLOR_BUFFER_BIT);
+#if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
+	if (gRenderProbing(probeSurfaceInvalidate)) {
+		const GLenum color = GL_COLOR;
+		glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &color);
+	} else
+#endif
+	{
+		glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+		glClear(GL_COLOR_BUFFER_BIT);
+	}
 	if (m_scene_frame_valid && !gRenderProbing(probeSkipCopy)) {
 		const eRect full_frame(0, 0, m_width, m_height);
-		drawCopiedFrameTexture(m_scene_frame_texture, full_frame, full_frame, 1.0f, false);
+#if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
+		if (gRenderProbing(probeCopyBlit)) {
+			const bool scaled = surfaceWidth() != m_scene_frame_width || surfaceHeight() != m_scene_frame_height;
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, m_scene_framebuffer);
+			glBlitFramebuffer(0, 0, m_scene_frame_width, m_scene_frame_height, 0, 0, surfaceWidth(), surfaceHeight(), GL_COLOR_BUFFER_BIT, scaled ? GL_LINEAR : GL_NEAREST);
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, m_bound_framebuffer);
+			++m_frame_stats.frame_copy_draws;
+		} else if (gRenderProbing(probeCopySimple)) {
+			drawSceneCopySimple();
+		} else if (gRenderProbing(probeCopyNearest)) {
+			glBindTexture(GL_TEXTURE_2D, m_scene_frame_texture);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			drawCopiedFrameTexture(m_scene_frame_texture, full_frame, full_frame, 1.0f, false);
+			glBindTexture(GL_TEXTURE_2D, m_scene_frame_texture);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		} else
+#endif
+			drawCopiedFrameTexture(m_scene_frame_texture, full_frame, full_frame, 1.0f, false);
 	}
 	glDisable(GL_BLEND);
 #ifdef HAVE_DREAMBCM_EGL
 #ifdef ENABLE_GLES_TESTLAB
 	m_frameGpu.end();
 	const unsigned long long finish_start_us = e2eglNowUs();
+	if (gRenderProbing(probePresentFlush))
+		glFlush();
+	else if (!gRenderProbing(probeNoPresentFinish))
 #endif
 	// The old Broadcom driver can expose an unfinished render-to-texture frame.
 	glFinish();
@@ -2973,6 +3003,48 @@ bool gEGLDC::presentSceneFramebuffer() {
 	return true;
 #endif
 }
+
+#if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
+// Probe: copy the scene with a minimal shader instead of the texture uber shader.
+void gEGLDC::drawSceneCopySimple() {
+	static EGLContext context = EGL_NO_CONTEXT;
+	static GLuint program = 0, vao = 0;
+	if (context != eglGetCurrentContext()) {
+		static const char* vs = "#version 300 es\n"
+			"void main() { vec2 p = vec2(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0); gl_Position = vec4(p, 0.0, 1.0); }\n";
+		static const char* fs = "#version 300 es\nprecision mediump float;\nuniform mediump sampler2D t;\nout vec4 c;\n"
+			"void main() { c = texelFetch(t, ivec2(gl_FragCoord.xy), 0); }\n";
+		auto compile = [](GLenum type, const char* src) {
+			GLuint shader = glCreateShader(type);
+			glShaderSource(shader, 1, &src, nullptr);
+			glCompileShader(shader);
+			GLint ok = 0;
+			glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+			if (!ok) {
+				char log[512] = {0};
+				glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+				eDebug("[gEGLDC] simple copy shader: %s", log);
+			}
+			return shader;
+		};
+		program = glCreateProgram();
+		glAttachShader(program, compile(GL_VERTEX_SHADER, vs));
+		glAttachShader(program, compile(GL_FRAGMENT_SHADER, fs));
+		glLinkProgram(program);
+		glGenVertexArrays(1, &vao);
+		context = eglGetCurrentContext();
+	}
+	glUseProgram(program);
+	glUniform1i(glGetUniformLocation(program, "t"), 0);
+	glBindVertexArray(vao);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, m_scene_frame_texture);
+	glDisable(GL_BLEND);
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+	glBindVertexArray(0);
+	++m_frame_stats.frame_copy_draws;
+}
+#endif
 
 bool gEGLDC::beginSceneFramebufferAnimation() {
 	if (!sceneFramebufferActive() || m_scene_animation_old_valid || !m_scene_frame_valid)

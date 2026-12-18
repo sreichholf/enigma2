@@ -11,7 +11,13 @@ enum gRenderProbe {
 	probeSkipText = 0x400,
 	probeSkipTexture = 0x800,
 	probeSkipCopy = 0x1000,
-	probeExtraFillShift = 16
+	probeNoPresentFinish = 0x2000,
+	probePresentFlush = 0x4000,
+	probeCopyBlit = 0x8000,
+	probeExtraFillShift = 16,
+	probeCopyNearest = 0x1000000,
+	probeCopySimple = 0x2000000,
+	probeSurfaceInvalidate = 0x4000000
 };
 
 #ifndef SWIG
