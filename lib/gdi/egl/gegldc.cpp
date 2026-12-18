@@ -7,6 +7,7 @@
 #include <lib/gdi/egl/gles_version.h>
 #include <lib/gdi/fb.h>
 #include <lib/gdi/ganimation.h>
+#include <lib/gdi/grenderprobe.h>
 #ifdef ENABLE_GLES_TESTLAB
 #include <lib/gdi/grendertest.h>
 #endif
@@ -1267,6 +1268,10 @@ bool gEGLDC::initEGL() {
 	const char* gpuTiming = getenv("E2EGL_FRAMEFLOW_GPU");
 	if (gpuTiming && !strcmp(gpuTiming, "1") && hasExtension(gl_extensions, "GL_EXT_disjoint_timer_query"))
 		m_gpuTimer.init();
+	if (hasExtension(gl_extensions, "GL_EXT_disjoint_timer_query") && m_frameGpu.init())
+		eDebug("[gEGLDC] GPU frame timer ready, counter bits elapsed=%d timestamp=%d", m_frameGpu.bits(GL_TIME_ELAPSED_EXT), m_frameGpu.bits(GL_TIMESTAMP_EXT));
+	else
+		eDebug("[gEGLDC] GPU frame timer unavailable");
 #endif
 #if defined(DREAMNEXTGEN) || defined(HAVE_VUPLUS_EGL) || defined(HAVE_VUPLUS_MIPSEL_EGL) || defined(HAVE_NXPL_EGL) || defined(HAVE_V3DPLATFORM_EGL) || defined(HAVE_AMLOGIC_FBDEV) || defined(HAVE_HISILICON_EGL) || defined(HAVE_DREAMBCM_EGL)
 	const bool bgra_upload = false;
@@ -1442,6 +1447,40 @@ void gEGLDC::addTextureUploadStats() {
 	m_frame_stats.texture_upload_bytes += upload_stats.bytes;
 }
 
+#ifdef ENABLE_GLES_TESTLAB
+void gEGLDC::probeScenePass() {
+	if (gRenderProbing(probeGpuQueries) && gRenderTest::capturing() && !m_gpuTimer.running())
+		m_frameGpu.begin(gFrameGpuTimer::Scene, m_frame_stats.frame_start_us);
+}
+
+// Between the last scene draw and the copy to the window surface.
+void gEGLDC::probeBeforePresent() {
+	const int flags = gRenderTest::probe();
+	if (!flags || !sceneFramebufferActive())
+		return;
+	if (const int fills = (flags >> probeExtraFillShift) & 0xff) {
+		bindSceneFramebuffer();
+		glDisable(GL_SCISSOR_TEST);
+		glEnable(GL_BLEND);
+		glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		for (int fill = 0; fill < fills; ++fill)
+			m_basic_shader.drawRect(0, 0, m_width, m_height, 0, 0, 0, 0);
+		glDisable(GL_BLEND);
+	}
+	// Control: a timer that counts this CPU sleep measures wall time, not GPU work.
+	if (flags & probeSleepControl)
+		usleep(5000);
+	m_frameGpu.end();
+	if (flags & probeSceneFinish) {
+		const unsigned long long start_us = e2eglNowUs();
+		glFinish();
+		m_frame_stats.sceneFinishUs += e2eglNowUs() - start_us;
+	}
+	if ((flags & probeGpuQueries) && gRenderTest::capturing() && !m_gpuTimer.running())
+		m_frameGpu.begin(gFrameGpuTimer::Present, m_frame_stats.frame_start_us);
+}
+#endif
+
 void gEGLDC::logAndResetFrameStats([[maybe_unused]] gSelectionAnimation* selection) {
 	const unsigned long long now_us = e2eglNowUs();
 	addTextureUploadStats();
@@ -1485,6 +1524,7 @@ void gEGLDC::logAndResetFrameStats([[maybe_unused]] gSelectionAnimation* selecti
 	// press and its stage timestamps together across retries and retargets.
 	const auto pressUs = selection ? selection->takePressSample() : 0;
 	const auto timing = pressUs ? selection->timing() : gSelectionMove::Timing{};
+	m_frameGpu.finishFrame();
 	gRenderTest::recordFrame({{{now_us, frame_us, m_frame_stats.draw_us, m_frame_stats.swap_us,
 		m_frame_stats.fill_us, m_frame_stats.rect_us, m_frame_stats.blit_us, m_frame_stats.text_us,
 		m_frame_stats.copy_us, m_frame_stats.texture_upload_bytes, m_frame_stats.texture_uploads,
@@ -1501,12 +1541,17 @@ void gEGLDC::logAndResetFrameStats([[maybe_unused]] gSelectionAnimation* selecti
 		pressUs && now_us >= pressUs ? now_us - pressUs : 0,
 		m_frame_stats.damagePixels, 0, 0, m_frame_stats.eventStartUs, 0, pressUs,
 		timing.invalidatedUs, timing.submittedUs,
-		timing.dispatchedUs, m_frame_stats.missedSlots}}});
+		timing.dispatchedUs, m_frame_stats.missedSlots, m_frame_stats.finishUs, m_frame_stats.sceneFinishUs, 0, 0}}});
 	// A non-render-thread flip can already have released its context.
 	if (m_gpuTimer.hasPending() && eglGetCurrentContext() == m_egl_context && m_egl_context != EGL_NO_CONTEXT) {
 		const auto gpu = m_gpuTimer.poll();
 		if (gpu.startUs)
 			gRenderTest::recordGpu(gpu.startUs, gpu.ns);
+	}
+	if (eglGetCurrentContext() == m_egl_context && m_egl_context != EGL_NO_CONTEXT) {
+		gFrameGpuTimer::Sample gpu;
+		while (m_frameGpu.poll(gpu))
+			gRenderTest::recordGpuFrame(gpu.frameStartUs, gpu.ns[gFrameGpuTimer::Scene], gpu.ns[gFrameGpuTimer::Present]);
 	}
 #endif
 	resetFrameStats(now_us);
@@ -2082,8 +2127,9 @@ void gEGLDC::executeBlit(const gOpcode* opcode) {
 
 		setGlScissor(area);
 		logBlitOp("blit", area, srcarea, op->pixmap, flags);
-		m_texture_shader.drawTexture(area.x(), area.y(), area.width(), area.height(), tex_id, 1.0f, m_radius, m_radius_edges, u0, v0, u1, v1, alpha_test,
-			luma_texture, pos.x(), pos.y(), pos.width(), pos.height());
+		if (!gRenderProbing(probeSkipTexture))
+			m_texture_shader.drawTexture(area.x(), area.y(), area.width(), area.height(), tex_id, 1.0f, m_radius, m_radius_edges, u0, v0, u1, v1, alpha_test,
+				luma_texture, pos.x(), pos.y(), pos.width(), pos.height());
 		++m_frame_stats.blit_rects;
 		m_frame_stats.blit_pixels += rectPixels(area);
 	}
@@ -2902,14 +2948,21 @@ bool gEGLDC::presentSceneFramebuffer() {
 	glDisable(GL_SCISSOR_TEST);
 	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
-	if (m_scene_frame_valid) {
+	if (m_scene_frame_valid && !gRenderProbing(probeSkipCopy)) {
 		const eRect full_frame(0, 0, m_width, m_height);
 		drawCopiedFrameTexture(m_scene_frame_texture, full_frame, full_frame, 1.0f, false);
 	}
 	glDisable(GL_BLEND);
 #ifdef HAVE_DREAMBCM_EGL
+#ifdef ENABLE_GLES_TESTLAB
+	m_frameGpu.end();
+	const unsigned long long finish_start_us = e2eglNowUs();
+#endif
 	// The old Broadcom driver can expose an unfinished render-to-texture frame.
 	glFinish();
+#ifdef ENABLE_GLES_TESTLAB
+	m_frame_stats.finishUs += e2eglNowUs() - finish_start_us;
+#endif
 #endif
 	return true;
 #endif
@@ -4247,7 +4300,7 @@ void gEGLDC::renderEventFrame()
 		++m_frame_stats.selectionFrames;
 		m_frame_stats.lagPx = gSelectionAnimation::distance(animation.selection->moving(), animation.selection->to());
 	}
-	if (gRenderTest::capturing())
+	if (gRenderTest::capturing() && !m_frameGpu.running())
 		m_gpuTimer.begin(started);
 #endif
 	if (damage_frame) {
@@ -4843,6 +4896,10 @@ void gEGLDC::exec(const gOpcode* opcode) {
 	bool using_scene_framebuffer = false;
 	if (sceneFramebufferWanted() && (draws_to_surface || may_flush_to_surface))
 		using_scene_framebuffer = bindSceneFramebuffer();
+#ifdef ENABLE_GLES_TESTLAB
+	if (draws_to_surface)
+		probeScenePass();
+#endif
 	if (draws_to_surface) {
 		if (!using_scene_framebuffer)
 			restoreFrameIfNeeded();
@@ -4905,7 +4962,7 @@ void gEGLDC::exec(const gOpcode* opcode) {
 			GLuint previous = m_texture_manager.getTexture(transition.content->before);
 			eRect position = transition.position;
 			position.moveBy(m_current_offset);
-			if (current && !position.empty()) {
+			if (current && !position.empty() && !gRenderProbing(probeSkipTexture)) {
 				if (transition.content->blitFlags & gPixmap::blitAlphaBlend) {
 					glEnable(GL_BLEND);
 					glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -5137,6 +5194,7 @@ bool gEGLDC::releaseGraphics(bool releaseClient)
 			// The EGL client is terminated below, so release every GL object first.
 #ifdef ENABLE_GLES_TESTLAB
 			m_gpuTimer.release(true);
+			m_frameGpu.release(true);
 #endif
 			m_texture_manager.releaseNativeTargets();
 			m_basic_shader.release();
@@ -5624,6 +5682,7 @@ void gEGLDC::cleanupEGL() {
 		m_egl_surface != EGL_NO_SURFACE && eglMakeCurrent(m_egl_display, m_egl_surface, m_egl_surface, m_egl_context);
 #ifdef ENABLE_GLES_TESTLAB
 	m_gpuTimer.release(contextCurrent);
+	m_frameGpu.release(contextCurrent);
 #endif
 	m_basic_shader.release(contextCurrent);
 	m_advanced_shader.release(contextCurrent);
@@ -6070,7 +6129,13 @@ void gEGLDC::flipFrame(gSelectionAnimation* selection) {
 		if (s_egl_animation_listbox && !m_animation_deadline && !m_frame_capture_hold &&
 			(m_preserved_swap || sceneFramebufferActive()))
 			capturePresentedFrame();
+#ifdef ENABLE_GLES_TESTLAB
+		probeBeforePresent();
+#endif
 		const bool scene_presented = presentSceneFramebuffer();
+#ifdef ENABLE_GLES_TESTLAB
+		m_frameGpu.end();
+#endif
 		const bool swapped = swapWindowFramebuffer();
 #ifdef DREAMNEXTGEN
 		// Keep composing the latest scene while HDMI output is suspended.

@@ -34,6 +34,18 @@ unsigned long long monotonicUs()
 }
 }
 
+std::atomic<int> gRenderProbeFlags{0};
+
+void gRenderTest::setProbe(int flags)
+{
+	gRenderProbeFlags.store(flags, std::memory_order_relaxed);
+}
+
+int gRenderTest::probe()
+{
+	return gRenderProbeFlags.load(std::memory_order_relaxed);
+}
+
 bool gRenderTest::startCapture(int limit)
 {
 	std::lock_guard<std::mutex> lock(captureMutex);
@@ -69,6 +81,25 @@ void gRenderTest::recordGpu(unsigned long long startUs, unsigned long long ns)
 		}
 		if (it->values[gRenderTestFrame::endUs] > startUs)
 			break;
+	}
+}
+
+void gRenderTest::recordGpuFrame(unsigned long long frameStartUs, unsigned long long sceneNs, unsigned long long presentNs)
+{
+	std::lock_guard<std::mutex> lock(captureMutex);
+	if (!captureActive.load() || frameStartUs < captureStart)
+		return;
+	// Results arrive a few frames late; the frame started where its interval began.
+	for (auto it = captureFrames.rbegin(); it != captureFrames.rend(); ++it) {
+		auto& values = it->values;
+		const auto started = values[gRenderTestFrame::endUs] - values[gRenderTestFrame::intervalUs];
+		if (started == frameStartUs) {
+			values[gRenderTestFrame::gpuSceneNs] = sceneNs;
+			values[gRenderTestFrame::gpuPresentNs] = presentNs;
+			return;
+		}
+		if (started < frameStartUs)
+			return;
 	}
 }
 
@@ -119,10 +150,11 @@ std::string gRenderTest::stopCapture()
 	}
 	std::ostringstream result;
 	const bool timed = std::any_of(frames.begin(), frames.end(), [](const auto& frame) { return frame.values[gRenderTestFrame::gpuEventNs] != 0; });
-	result << "{\"schema\":6,\"gpuTimerQuery\":" << (timed ? "true" : "false")
+	const bool frameTimed = std::any_of(frames.begin(), frames.end(), [](const auto& frame) { return frame.values[gRenderTestFrame::gpuSceneNs] || frame.values[gRenderTestFrame::gpuPresentNs]; });
+	result << "{\"schema\":7,\"gpuTimerQuery\":" << (timed ? "true" : "false") << ",\"gpuFrameQuery\":" << (frameTimed ? "true" : "false") << ",\"probe\":" << probe()
 		<< ",\"scanoutConfirmed\":false,\"startUs\":" << start
 		<< ",\"endUs\":" << end << ",\"dropped\":" << dropped
-		<< ",\"columns\":[\"endUs\",\"intervalUs\",\"drawUs\",\"swapUs\",\"fillUs\",\"rectUs\",\"blitUs\",\"textUs\",\"copyUs\",\"uploadBytes\",\"uploads\",\"ionUploads\",\"ionAvoidedBytes\",\"clutUploads\",\"convertedUploads\",\"fillOps\",\"gradientOps\",\"roundedOps\",\"blitOps\",\"glyphs\",\"frameCopies\",\"copyPixels\",\"rgb565Uploads\",\"dmabufImports\",\"importFailures\",\"cpuUploadBytes\",\"importedBytes\",\"nativeWrites\",\"nativeWaitUs\",\"nativeSyncUs\",\"nativeSyncFailures\",\"nativeBytes\",\"contentBlits\",\"contentBytes\",\"snapshotPixels\",\"snapshotAllocations\",\"eventFrames\",\"lateUs\",\"selectionFrames\",\"lagPx\",\"pressToSwapUs\",\"damagePixels\",\"queueDepth\",\"queueAgeUs\",\"eventStartUs\",\"gpuEventNs\",\"pressUs\",\"invalidatedUs\",\"submittedUs\",\"dispatchedUs\",\"missedSlots\"],\"frames\":[";
+		<< ",\"columns\":[\"endUs\",\"intervalUs\",\"drawUs\",\"swapUs\",\"fillUs\",\"rectUs\",\"blitUs\",\"textUs\",\"copyUs\",\"uploadBytes\",\"uploads\",\"ionUploads\",\"ionAvoidedBytes\",\"clutUploads\",\"convertedUploads\",\"fillOps\",\"gradientOps\",\"roundedOps\",\"blitOps\",\"glyphs\",\"frameCopies\",\"copyPixels\",\"rgb565Uploads\",\"dmabufImports\",\"importFailures\",\"cpuUploadBytes\",\"importedBytes\",\"nativeWrites\",\"nativeWaitUs\",\"nativeSyncUs\",\"nativeSyncFailures\",\"nativeBytes\",\"contentBlits\",\"contentBytes\",\"snapshotPixels\",\"snapshotAllocations\",\"eventFrames\",\"lateUs\",\"selectionFrames\",\"lagPx\",\"pressToSwapUs\",\"damagePixels\",\"queueDepth\",\"queueAgeUs\",\"eventStartUs\",\"gpuEventNs\",\"pressUs\",\"invalidatedUs\",\"submittedUs\",\"dispatchedUs\",\"missedSlots\",\"finishUs\",\"sceneFinishUs\",\"gpuSceneNs\",\"gpuPresentNs\"],\"frames\":[";
 	bool first = true;
 	for (const auto& frame : frames) {
 		if (!first) result << ',';

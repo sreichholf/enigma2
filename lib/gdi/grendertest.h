@@ -1,13 +1,14 @@
 #pragma once
 
 #include <lib/gdi/gpixmap.h>
+#include <lib/gdi/grenderprobe.h>
 #include <string>
 #ifndef SWIG
 #include <array>
 
 // Renderer counters and optional asynchronous event composition timing.
 struct gRenderTestFrame {
-	enum Column { endUs = 0, intervalUs, queueDepth = 42, queueAgeUs, eventStartUs, gpuEventNs, pressUs, invalidatedUs, submittedUs, dispatchedUs, missedSlots, count };
+	enum Column { endUs = 0, intervalUs, queueDepth = 42, queueAgeUs, eventStartUs, gpuEventNs, pressUs, invalidatedUs, submittedUs, dispatchedUs, missedSlots, finishUs, sceneFinishUs, gpuSceneNs, gpuPresentNs, count };
 	std::array<unsigned long long, count> values;
 };
 #endif
@@ -15,6 +16,9 @@ struct gRenderTestFrame {
 class gRenderTest {
 	static int paintFixture(ePtr<gPixmap>& output, int pattern);
 public:
+	// Flags from gRenderProbe, applied from the next frame on.
+	static void setProbe(int flags);
+	static int probe();
 	static bool startCapture(int limit = 4096);
 	static std::string stopCapture();
 	static SWIG_VOID(int) createPixmap(ePtr<gPixmap>& SWIG_OUTPUT, int width, int height, int bpp, bool alpha = true, int accel = 0);
@@ -27,6 +31,7 @@ public:
 #ifndef SWIG
 	static bool capturing();
 	static void recordGpu(unsigned long long startUs, unsigned long long ns);
+	static void recordGpuFrame(unsigned long long frameStartUs, unsigned long long sceneNs, unsigned long long presentNs);
 	static unsigned long long captureTime();
 	static void recordDequeue(unsigned long long submitted, unsigned int depth);
 	static void recordFrame(const gRenderTestFrame& frame);

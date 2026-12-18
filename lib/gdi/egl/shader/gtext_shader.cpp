@@ -1,4 +1,5 @@
 #include <lib/gdi/egl/shader/gtext_shader.h>
+#include <lib/gdi/grenderprobe.h>
 #include <lib/gdi/egl/gles_version.h>
 #include <lib/base/eerror.h>
 
@@ -326,7 +327,7 @@ void gTextShader::drawBatch(const float* vertices, size_t float_count)
 
 bool gTextShader::drawBatchChecked(const float* vertices, size_t float_count)
 {
-    if (!vertices || !float_count)
+    if (!vertices || !float_count || gRenderProbing(probeSkipText))
         return true;
 
     checkError("before text batch");

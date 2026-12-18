@@ -22,7 +22,7 @@ def summarize(renderer):
 	for name in ("drawUs", "swapUs", "intervalUs", "nativeWaitUs", "nativeSyncUs", "queueAgeUs", "queueDepth", "snapshotPixels", "uploadBytes"):
 		result[name] = distribution(series.get(name, []))
 	# Event-only counters must not acquire zero samples from ordinary frames.
-	for name, mask in (("lateUs", "eventFrames"), ("damagePixels", "eventFrames"), ("lagPx", "selectionFrames"), ("pressToSwapUs", "pressToSwapUs"), ("gpuEventNs", "gpuEventNs")):
+	for name, mask in (("lateUs", "eventFrames"), ("damagePixels", "eventFrames"), ("lagPx", "selectionFrames"), ("pressToSwapUs", "pressToSwapUs"), ("gpuEventNs", "gpuEventNs"), ("finishUs", "finishUs"), ("sceneFinishUs", "sceneFinishUs"), ("gpuSceneNs", "gpuSceneNs"), ("gpuPresentNs", "gpuPresentNs")):
 		result[name] = distribution(value for value, include in zip(series.get(name, []), series.get(mask, [])) if include)
 	result["missedSlots"] = sum(series.get("missedSlots", []))
 	result["selectionStagesUs"] = {}

@@ -1,6 +1,7 @@
 #include <lib/base/eerror.h>
 #include <lib/gdi/egl/gles_version.h>
 #include <lib/gdi/egl/shader/gadvanced_shader.h>
+#include <lib/gdi/grenderprobe.h>
 #include <algorithm>
 
 // ---------------------------------------------------------------------------
@@ -473,6 +474,8 @@ void gAdvancedShader::setFramebufferResolution(float width, float height) {
 void gAdvancedShader::drawAdvancedRect(float x, float y, float width, float height, int radius, uint8_t edges, const std::vector<gRGB>& gradient_colors, uint8_t orientation, bool alphablend,
 									   int gradient_full_size, float alpha, const gRGB& solid_color, int border_width, const gRGB& border_color, bool replaceCoverage,
 									   const float* vertices, int vertex_count) {
+	if (gRenderProbing(probeSkipAdvanced))
+		return;
 	bind();
 	(void)alpha;
 

@@ -210,6 +210,9 @@ private:
 
 #ifdef ENABLE_GLES_TESTLAB
 	gEventGpuTimer m_gpuTimer;
+	gFrameGpuTimer m_frameGpu;
+	void probeScenePass();
+	void probeBeforePresent();
 #endif
 	struct FrameStats {
 		unsigned int fill_ops = 0;
@@ -257,6 +260,8 @@ private:
 		unsigned long long damagePixels = 0;
 		unsigned int ionUploads = 0;
 		unsigned long long ionAvoidedBytes = 0;
+		unsigned long long finishUs = 0;
+		unsigned long long sceneFinishUs = 0;
 #endif
 		unsigned int texture_dmabuf_uploads = 0;
 		unsigned int nativeImportFailures = 0;

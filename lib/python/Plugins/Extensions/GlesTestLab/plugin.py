@@ -1,8 +1,8 @@
 from csv import writer
 from hashlib import sha256
 from json import dump, loads
-from os import getenv, getpid, listdir, makedirs, replace, uname
-from os.path import dirname, join
+from os import getenv, getpid, listdir, makedirs, remove, replace, uname
+from os.path import dirname, exists, join
 from time import monotonic, process_time, strftime
 
 from enigma import BT_SCALE, ePoint, eSize, eTimer, gRGB, getDesktop, loadSVG
@@ -19,9 +19,13 @@ from .frameflow import distribution, summarize
 
 # Keep visual tests available when an older E2 lacks the diagnostic binding.
 try:
-	from enigma import gRenderTest
+	from enigma import gRenderTest, probeGpuQueries
 except ImportError:
 	gRenderTest = None
+	probeGpuQueries = 0
+
+AUTORUN_TRIGGER = "/tmp/gles-testlab-autorun"
+AUTORUN_DONE = "/tmp/gles-testlab-done"
 
 
 class RenderMeasurements:
@@ -32,7 +36,7 @@ class RenderMeasurements:
 		self.verdicts = {}
 		self.resultDirectory = join(config.crash.debug_path.value, "gles-testlab")
 		self.runId = f"{strftime('%Y%m%d-%H%M%S')}-{getpid()}"
-		self.metadata = {"schema": self.VERSION, "pid": getpid(), "desktop": [width, height], "runId": self.runId, "gpuTiming": "optional event composition only, see renderer.gpuTimerQuery per run", "scanoutTiming": "not measured", "intervalMeaning": "renderer completion intervals, including idle; not GPU duration", "cpuMeaning": "whole Enigma2 process including television and plugin", "visualVerdicts": self.verdicts}
+		self.metadata = {"schema": self.VERSION, "pid": getpid(), "desktop": [width, height], "runId": self.runId, "gpuTiming": "per run probe flags: queries time the scene pass and the copy to the window surface (renderer.gpuFrameQuery); event compositions with E2EGL_FRAMEFLOW_GPU=1", "scanoutTiming": "not measured", "intervalMeaning": "renderer completion intervals, including idle; not GPU duration", "cpuMeaning": "whole Enigma2 process including television and plugin", "visualVerdicts": self.verdicts}
 		self.metadata["platform"] = list(uname())
 		try:
 			from enigma import getGraphicsInfo
@@ -89,8 +93,10 @@ class GlesTestLabScreen(Screen):
 	WARMUP_SECONDS = 2.0
 	MEASURE_SECONDS = 6.0
 
-	def __init__(self, session):
+	def __init__(self, session, plan=None, onDone=None):
 		Screen.__init__(self, session)
+		self.plan = plan
+		self.onDone = onDone
 		desktopSize = getDesktop(0).size()
 		self.width, self.height = desktopSize.width(), desktopSize.height()
 		self.scaleX, self.scaleY = self.width / 1920, self.height / 1080
@@ -104,7 +110,8 @@ class GlesTestLabScreen(Screen):
 		self.uploadWidgets = []
 		self.measurements = RenderMeasurements(self.width, self.height)
 		self.phase = None
-		self.autoRun = False
+		self.queue = []
+		self.probe = 0
 		self.captureOwned = False
 		self.ticks = []
 		self.memorySamples = []
@@ -144,6 +151,8 @@ class GlesTestLabScreen(Screen):
 		self.setAnimationMode(0)
 		self.checker = loadSVG(join(dirname(__file__), "checker.svg"), 0, 560, 250)
 		self.showPage()
+		if self.plan:
+			self.startPlan(self.plan)
 
 	def place(self, widget, xPos, yPos, width, height, zPosition):
 		widget.move(ePoint(self.sx(xPos), self.sy(yPos)))
@@ -345,9 +354,9 @@ class GlesTestLabScreen(Screen):
 		self.label(xPos, yPos, 560, 40, title, zPosition=100)
 
 	def changePage(self, direction):
+		self.queue = []
 		if self.phase:
 			self.finishRun("aborted")
-		self.autoRun = False
 		self.page = (self.page + direction) % len(self.PAGES)
 		self.showPage()
 
@@ -370,19 +379,25 @@ class GlesTestLabScreen(Screen):
 			self.saveResults()
 
 	def toggleRun(self):
+		self.queue = []
 		if self.phase:
-			self.autoRun = False
 			self.finishRun("aborted")
 		else:
-			self.autoRun = False
+			self.probe = 0
 			self.startRun()
 
 	def startAll(self):
+		self.startPlan([(page, 0) for page in range(len(self.PAGES))])
+
+	def startPlan(self, plan):
+		self.queue = []
 		if self.phase:
-			self.autoRun = False
 			self.finishRun("aborted")
-		self.autoRun = True
-		self.page = 0
+		self.queue = list(plan)
+		self.startPlanned()
+
+	def startPlanned(self):
+		self.page, self.probe = self.queue.pop(0)
 		self.showPage()
 		self.startRun()
 
@@ -396,6 +411,7 @@ class GlesTestLabScreen(Screen):
 		self.ticks = []
 		self.memorySamples = []
 		self["status"].setText("Aufwärmen 2 s, danach 6 s Messung: native Inhaltsanimationen, schnelle Anzeige alle 100 ms." if self.page == 9 else "Aufwärmen 2 s, danach 6 s Messung: vollständiges Neuzeichnen alle angeforderten 20 ms. Timer ist kein FPS-Nachweis.")
+		gRenderTest.setProbe(self.probe)
 		self.timer.start(20)
 
 	def tick(self):
@@ -417,18 +433,14 @@ class GlesTestLabScreen(Screen):
 				self.memorySamples.append(resources)
 				self.lastSample = now
 				if resources.get("fds", 0) - self.before.get("fds", 0) > 64:
-					self.autoRun = False
+					self.queue = []
 					self.finishRun("resource-growth")
 					self["status"].setText("Test angehalten: mehr als 64 zusätzliche FDs. Ergebnis gesichert. Nach Leerlauf erneut prüfen.")
 					return
 			if now - self.phaseStart >= self.MEASURE_SECONDS:
 				self.finishRun("complete")
-				if self.autoRun and self.page < len(self.PAGES) - 1:
-					self.page += 1
-					self.showPage()
-					self.startRun()
-				else:
-					self.autoRun = False
+				if self.queue:
+					self.startPlanned()
 				return
 		if self.uploadWidgets:
 			self.nativePixmaps = []
@@ -446,7 +458,7 @@ class GlesTestLabScreen(Screen):
 					widget.setPixmap(fixture)
 		for widget, fixture, pattern in self.reusedWidgets:
 			if gRenderTest.paintPixmap(fixture, pattern):
-				self.autoRun = False
+				self.queue = []
 				self.finishRun("paint-error")
 				self["status"].setText(f"Test angehalten. Schreibfehler bei Muster {pattern}.")
 				return
@@ -471,6 +483,8 @@ class GlesTestLabScreen(Screen):
 
 	def finishRun(self, status):
 		self.timer.stop()
+		if gRenderTest is not None:
+			gRenderTest.setProbe(0)
 		if self.captureOwned:
 			after = self.measurements.resources()
 			renderer = loads(gRenderTest.stopCapture())
@@ -482,7 +496,7 @@ class GlesTestLabScreen(Screen):
 				series[name] = [x[index] for x in frames]
 			for widget, fixture, pattern in self.reusedWidgets:
 				self.formats.append(self.checkPaintedFixture(fixture, pattern))
-			run = {"page": self.page, "name": self.PAGES[self.page], "status": status, "seconds": after["time"] - self.before["time"], "cpuSeconds": after["cpuSeconds"] - self.before["cpuSeconds"], "before": self.before, "after": after, "memorySamples": self.memorySamples, "sourceSurfaces": self.formats, "renderer": renderer, "workload": "full screen invalidate at requested 20ms; page 6 recreates native sources; page 7 recreates and paints CPU and HW-requested surfaces including CPU verification; 8bit content cache may hit", "unsupported": ["16bit pixel alpha (RGB565 has no alpha channel)", "physical GPU memory accounting"], "timerIntervalsMs": distribution([(self.ticks[x] - self.ticks[x - 1]) * 1000 for x in range(1, len(self.ticks))]), "totals": {x[0]: sum(x[1]) for x in series.items() if not x[0].endswith("Us")}}
+			run = {"page": self.page, "name": self.PAGES[self.page], "probe": self.probe, "status": status, "seconds": after["time"] - self.before["time"], "cpuSeconds": after["cpuSeconds"] - self.before["cpuSeconds"], "before": self.before, "after": after, "memorySamples": self.memorySamples, "sourceSurfaces": self.formats, "renderer": renderer, "workload": "full screen invalidate at requested 20ms; page 6 recreates native sources; page 7 recreates and paints CPU and HW-requested surfaces including CPU verification; 8bit content cache may hit", "unsupported": ["16bit pixel alpha (RGB565 has no alpha channel)", "physical GPU memory accounting"], "timerIntervalsMs": distribution([(self.ticks[x] - self.ticks[x - 1]) * 1000 for x in range(1, len(self.ticks))]), "totals": {x[0]: sum(x[1]) for x in series.items() if not x[0].endswith("Us")}}
 			for name in ("nativeBytes", "contentBytes", "lagPx", "queueDepth"):
 				run["totals"].pop(name, None)
 			run["peaks"] = {x: max(series.get(x, [0]) or [0]) for x in ("nativeBytes", "contentBytes")}
@@ -499,6 +513,14 @@ class GlesTestLabScreen(Screen):
 			rss = NumberScaler().scale(after.get("VmRSS", 0), style="Iec", maxNumLen=3, decimals=1)
 			self["status"].setText(f"{len(frames)} Renderer-Abschlüsse · CPU {run['cpuSeconds']:.2f} s · Draw p95 {run['drawUs'].get('p95', 0)} µs · Present-Aufruf p95 {run['swapUs'].get('p95', 0)} µs\nRSS {rss} · dma-buf {run['totals'].get('dmabufImports', 0)} · native Writes {run['totals'].get('nativeWrites', 0)} · Sync-Fehler {run['totals'].get('nativeSyncFailures', 0)}")
 		self.phase = None
+		if status != "complete" or not self.queue:
+			self.reportDone(status)
+
+	def reportDone(self, status):
+		self.queue = []
+		if self.onDone:
+			onDone, self.onDone = self.onDone, None
+			onDone(self.savedPath, status)
 
 	def saveResults(self):
 		try:
@@ -508,12 +530,71 @@ class GlesTestLabScreen(Screen):
 			print(f"[GlesTestLab] {self.savedPath}")
 
 	def cleanup(self):
-		self.autoRun = False
+		self.queue = []
 		if self.phase:
 			self.finishRun("closed")
+		self.reportDone("closed")
 		self.timer.stop()
 		self.timer.callback.remove(self.tick)
 		self.nativePixmaps = []
+
+
+class AutoRun:
+	"""Runs a measurement plan when AUTORUN_TRIGGER appears, then writes AUTORUN_DONE.
+
+	The trigger holds JSON or nothing: {"pages": [2, 3], "probes": [1, 1025], "repeat": 2}.
+	Every page runs once per probe value and repetition; probe flags are gRenderProbe values.
+	"""
+	POLL_MS = 3000
+
+	def __init__(self, session):
+		self.session = session
+		self.screen = None
+		self.timer = eTimer()
+		self.timer.callback.append(self.poll)
+		self.timer.start(self.POLL_MS)
+
+	def poll(self):
+		if self.screen or not exists(AUTORUN_TRIGGER):
+			return
+		try:
+			with open(AUTORUN_TRIGGER, encoding="utf-8") as trigger:
+				text = trigger.read().strip()
+			remove(AUTORUN_TRIGGER)
+			request = loads(text) if text else {}
+			pages = [int(x) for x in request.get("pages", range(len(GlesTestLabScreen.PAGES)))]
+			probes = [int(x) for x in request.get("probes", [probeGpuQueries])]
+			plan = [(page, probe) for _ in range(int(request.get("repeat", 1))) for page in pages for probe in probes]
+			if not plan or any(not 0 <= page < len(GlesTestLabScreen.PAGES) for page, probe in plan):
+				raise ValueError("empty plan or unknown page")
+		except (OSError, ValueError, TypeError, AttributeError) as error:
+			self.writeDone({"status": "invalid-trigger", "error": str(error)})
+			return
+		if exists(AUTORUN_DONE):
+			remove(AUTORUN_DONE)
+		print(f"[GlesTestLab] autorun {len(plan)} runs: {plan}")
+		self.screen = self.session.open(GlesTestLabScreen, plan, self.done)
+
+	def done(self, path, status):
+		screen, self.screen = self.screen, None
+		self.writeDone({"status": status, "result": path, "runId": screen.measurements.runId if screen else None})
+		if screen and status != "closed":
+			screen.close()
+
+	@staticmethod
+	def writeDone(result):
+		with open(f"{AUTORUN_DONE}.tmp", "w", encoding="utf-8") as marker:
+			dump(result, marker)
+		replace(f"{AUTORUN_DONE}.tmp", AUTORUN_DONE)
+
+
+autoRun = None
+
+
+def sessionstart(reason, session=None, **kwargs):
+	global autoRun
+	if reason == 0 and session and gRenderTest is not None and autoRun is None:
+		autoRun = AutoRun(session)
 
 
 def main(session, **kwargs):
@@ -527,6 +608,7 @@ def textRegression(session, **kwargs):
 
 def Plugins(**kwargs):
 	return [
+		PluginDescriptor(where=PluginDescriptor.WHERE_SESSIONSTART, fnc=sessionstart, needsRestart=True),
 		PluginDescriptor(name="GLES TestLab", description="Bildprüfung und Renderer-Messung", where=[PluginDescriptor.WHERE_PLUGINMENU, PluginDescriptor.WHERE_EXTENSIONSMENU], fnc=main, needsRestart=False),
 		PluginDescriptor(name="GLES TestLab · Text-Regression", description="Textdarstellung pixelgenau prüfen", where=[PluginDescriptor.WHERE_PLUGINMENU], fnc=textRegression, needsRestart=False)
 	]

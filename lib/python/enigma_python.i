@@ -272,6 +272,7 @@ class iDVBChannelList   { protected: iDVBChannelList() {}   virtual ~iDVBChannel
 %include <lib/gdi/font.h>
 %include <lib/gdi/gpixmap.h>
 #ifdef ENABLE_GLES_TESTLAB
+%include <lib/gdi/grenderprobe.h>
 %include <lib/gdi/grendertest.h>
 #endif
 %include <lib/gdi/gfbdc.h>

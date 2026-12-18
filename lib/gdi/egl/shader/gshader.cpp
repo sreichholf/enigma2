@@ -1,6 +1,7 @@
 #include <lib/base/eerror.h>
 #include <lib/gdi/egl/gles_version.h>
 #include <lib/gdi/egl/shader/gshader.h>
+#include <lib/gdi/grenderprobe.h>
 #include <vector>
 
 // ---------------------------------------------------------------------------
@@ -276,7 +277,7 @@ void gShader::drawRect(float x, float y, float width, float height, float r, flo
 }
 
 void gShader::drawRectBatch(const float* vertices, size_t vertex_count, float r, float g, float b, float a) {
-	if (!vertices || !vertex_count)
+	if (!vertices || !vertex_count || gRenderProbing(probeSkipSolid))
 		return;
 
 	bind();
@@ -291,7 +292,7 @@ void gShader::drawRectBatch(const float* vertices, size_t vertex_count, float r,
 }
 
 void gShader::drawColoredRectBatch(const float* vertices, size_t vertex_count) {
-	if (!vertices || !vertex_count)
+	if (!vertices || !vertex_count || gRenderProbing(probeSkipSolid))
 		return;
 
 	glUseProgram(m_colored_program_id);
@@ -305,6 +306,8 @@ void gShader::drawColoredRectBatch(const float* vertices, size_t vertex_count) {
 }
 
 void gShader::drawLine(float x1, float y1, float x2, float y2, float r, float g, float b, float a) {
+	if (gRenderProbing(probeSkipSolid))
+		return;
 	bind();
 	m_uniforms.uniform4f(m_color_location, r, g, b, a);
 

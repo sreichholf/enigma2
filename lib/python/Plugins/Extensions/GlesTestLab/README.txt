@@ -17,6 +17,18 @@ Results: <configured debug log directory>/gles-testlab/<timestamp>-<pid>.json
 and .csv (usually /home/root/logs/gles-testlab). Metadata includes the platform,
 skin, relevant renderer environment switches and binary/plugin hashes.
 
+Unattended runs: write /tmp/gles-testlab-autorun while Enigma2 runs. It may be
+empty (all pages, GPU queries) or hold JSON such as
+{"pages": [2, 3], "probes": [1, 1025], "repeat": 2}. The plugin polls every
+3 s, removes the trigger, runs every page once per probe and repetition, then
+writes /tmp/gles-testlab-done ({"status", "result", "runId"}) on every exit.
+Probe flags (gRenderProbe in lib/gdi/grenderprobe.h): 1 times the scene pass
+and the copy to the window surface with GL_EXT_disjoint_timer_query, 2 times a
+glFinish after the scene, 4 adds a CPU sleep inside the scene query as a
+control, 0x100/0x200/0x400/0x800/0x1000 skip solid fills, the advanced
+(rounded/gradient/border) shader, text, texture blits and the final copy,
+N << 16 adds N invisible full-frame fills. Skips break the picture on purpose.
+
 Eight pages cover 8-bit palette alpha-test/blending, real 32-bit CPU/hardware
 surfaces, opaque/transparent fills, selected rounded-corner masks and borders,
 two/three-color horizontal/vertical gradients, overlapping layers, text and

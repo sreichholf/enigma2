@@ -45,6 +45,7 @@ gdiinclude_HEADERS = \
 	gdi/glcddc.h \
 	gdi/gpixmap.h \
 	gdi/grc.h \
+	gdi/grenderprobe.h \
 	gdi/lcd.h \
 	gdi/picexif.h \
 	gdi/picload.h \
