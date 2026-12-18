@@ -98,12 +98,15 @@ if [ "${RENDER_CHECK:-0}" = 1 ]; then
 	render "$build/renderer-scene" -DGEGLDC_CHECK_STATE -DHAVE_LIBSDL $(pkg-config --cflags sdl2)
 	wait "$preserved"
 	startXvfb
-	for variant in preserved scene; do
+	# The scene path runs once more on the GLES2 fallback context.
+	for variant in preserved scene scene-gles2; do
+		gles2=
+		[ "$variant" = scene-gles2 ] && gles2=FRAMEFLOW_FORCE_GLES2=1
 		# Mesa warns that Xvfb has no DRI3; keep everything else.
 		status=0
 		# Each test also arms its own 60 s watchdog.
-		DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=$software MESA_SHADER_CACHE_DIR="$build" \
-			timeout 600 "$build/renderer-$variant" 2>"$build/stderr" || status=$?
+		env $gles2 DISPLAY=":$(cat "$build/display")" LIBGL_ALWAYS_SOFTWARE=$software MESA_SHADER_CACHE_DIR="$build" \
+			timeout 600 "$build/renderer-${variant%-gles2}" 2>"$build/stderr" || status=$?
 		grep -v "DRI3" "$build/stderr" >&2 || true
 		[ "$status" = 0 ]
 	done
