@@ -398,7 +398,8 @@ private:
 	void clearSceneFramebuffer();
 	bool presentSceneFramebuffer();
 #if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
-	void drawSceneCopySimple();
+	void drawSceneCopySimple(bool filtered);
+	void verifySceneCopy();
 #endif
 	bool beginSceneFramebufferAnimation();
 	void finishSceneFramebufferAnimation();

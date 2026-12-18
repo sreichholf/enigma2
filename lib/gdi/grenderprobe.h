@@ -17,7 +17,9 @@ enum gRenderProbe {
 	probeExtraFillShift = 16,
 	probeCopyNearest = 0x1000000,
 	probeCopySimple = 0x2000000,
-	probeSurfaceInvalidate = 0x4000000
+	probeSurfaceInvalidate = 0x4000000,
+	probeCopySimpleFiltered = 0x8000000,
+	probeCopyVerify = 0x10000000
 };
 
 #ifndef SWIG

@@ -2971,8 +2971,8 @@ bool gEGLDC::presentSceneFramebuffer() {
 			glBlitFramebuffer(0, 0, m_scene_frame_width, m_scene_frame_height, 0, 0, surfaceWidth(), surfaceHeight(), GL_COLOR_BUFFER_BIT, scaled ? GL_LINEAR : GL_NEAREST);
 			glBindFramebuffer(GL_READ_FRAMEBUFFER, m_bound_framebuffer);
 			++m_frame_stats.frame_copy_draws;
-		} else if (gRenderProbing(probeCopySimple)) {
-			drawSceneCopySimple();
+		} else if (gRenderProbing(probeCopySimple | probeCopySimpleFiltered)) {
+			drawSceneCopySimple(gRenderProbing(probeCopySimpleFiltered));
 		} else if (gRenderProbing(probeCopyNearest)) {
 			glBindTexture(GL_TEXTURE_2D, m_scene_frame_texture);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -2984,6 +2984,10 @@ bool gEGLDC::presentSceneFramebuffer() {
 		} else
 #endif
 			drawCopiedFrameTexture(m_scene_frame_texture, full_frame, full_frame, 1.0f, false);
+#if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
+		if (gRenderProbing(probeCopyVerify))
+			verifySceneCopy();
+#endif
 	}
 	glDisable(GL_BLEND);
 #ifdef HAVE_DREAMBCM_EGL
@@ -3006,14 +3010,16 @@ bool gEGLDC::presentSceneFramebuffer() {
 
 #if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
 // Probe: copy the scene with a minimal shader instead of the texture uber shader.
-void gEGLDC::drawSceneCopySimple() {
+void gEGLDC::drawSceneCopySimple(bool filtered) {
 	static EGLContext context = EGL_NO_CONTEXT;
-	static GLuint program = 0, vao = 0;
+	static GLuint programs[2] = {0, 0}, vao = 0;
 	if (context != eglGetCurrentContext()) {
-		static const char* vs = "#version 300 es\n"
-			"void main() { vec2 p = vec2(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0); gl_Position = vec4(p, 0.0, 1.0); }\n";
-		static const char* fs = "#version 300 es\nprecision mediump float;\nuniform mediump sampler2D t;\nout vec4 c;\n"
-			"void main() { c = texelFetch(t, ivec2(gl_FragCoord.xy), 0); }\n";
+		static const char* vs = "#version 300 es\nout vec2 uv;\n"
+			"void main() { vec2 p = vec2(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0); uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }\n";
+		static const char* fs[2] = {"#version 300 es\nprecision mediump float;\nuniform mediump sampler2D t;\nin vec2 uv;\nout vec4 c;\n"
+			"void main() { c = texelFetch(t, ivec2(gl_FragCoord.xy), 0); }\n",
+			"#version 300 es\nprecision mediump float;\nuniform mediump sampler2D t;\nin vec2 uv;\nout vec4 c;\n"
+			"void main() { c = texture(t, uv); }\n"};
 		auto compile = [](GLenum type, const char* src) {
 			GLuint shader = glCreateShader(type);
 			glShaderSource(shader, 1, &src, nullptr);
@@ -3027,13 +3033,19 @@ void gEGLDC::drawSceneCopySimple() {
 			}
 			return shader;
 		};
-		program = glCreateProgram();
-		glAttachShader(program, compile(GL_VERTEX_SHADER, vs));
-		glAttachShader(program, compile(GL_FRAGMENT_SHADER, fs));
-		glLinkProgram(program);
+		for (int i = 0; i < 2; ++i) {
+			programs[i] = glCreateProgram();
+			glAttachShader(programs[i], compile(GL_VERTEX_SHADER, vs));
+			glAttachShader(programs[i], compile(GL_FRAGMENT_SHADER, fs[i]));
+			glLinkProgram(programs[i]);
+			GLint linked = 0;
+			glGetProgramiv(programs[i], GL_LINK_STATUS, &linked);
+			eDebug("[gEGLDC] simple copy program %d linked=%d", i, linked);
+		}
 		glGenVertexArrays(1, &vao);
 		context = eglGetCurrentContext();
 	}
+	const GLuint program = programs[filtered ? 1 : 0];
 	glUseProgram(program);
 	glUniform1i(glGetUniformLocation(program, "t"), 0);
 	glBindVertexArray(vao);
@@ -3043,6 +3055,39 @@ void gEGLDC::drawSceneCopySimple() {
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	glBindVertexArray(0);
 	++m_frame_stats.frame_copy_draws;
+}
+
+// Probe: compare the window surface after the copy with the scene, for a few frames per probe setting.
+void gEGLDC::verifySceneCopy() {
+	static int last_flags = -1, checks = 0;
+	const int flags = gRenderProbeFlags.load(std::memory_order_relaxed);
+	if (flags != last_flags) {
+		last_flags = flags;
+		checks = 0;
+	}
+	if (checks >= 3 || surfaceWidth() != m_scene_frame_width || surfaceHeight() != m_scene_frame_height)
+		return;
+	++checks;
+	const size_t count = (size_t)m_scene_frame_width * m_scene_frame_height;
+	std::vector<uint32_t> window(count), scene(count);
+	glPixelStorei(GL_PACK_ALIGNMENT, 4);
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+	glReadPixels(0, 0, m_scene_frame_width, m_scene_frame_height, GL_RGBA, GL_UNSIGNED_BYTE, window.data());
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, m_scene_framebuffer);
+	glReadPixels(0, 0, m_scene_frame_width, m_scene_frame_height, GL_RGBA, GL_UNSIGNED_BYTE, scene.data());
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, m_bound_framebuffer);
+	size_t differing = 0, nonzero = 0, first = count;
+	for (size_t i = 0; i < count; ++i) {
+		if (scene[i])
+			++nonzero;
+		if (window[i] != scene[i]) {
+			if (first == count)
+				first = i;
+			++differing;
+		}
+	}
+	eDebug("[gEGLDC] copy verify probe=0x%x differing=%zu of %zu scene_nonzero=%zu first=%zd window=%08x scene=%08x", flags, differing, count, nonzero,
+		first == count ? (ssize_t)-1 : (ssize_t)first, first == count ? 0 : window[first], first == count ? 0 : scene[first]);
 }
 #endif
 
