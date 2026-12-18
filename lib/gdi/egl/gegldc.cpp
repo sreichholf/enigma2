@@ -1268,10 +1268,16 @@ bool gEGLDC::initEGL() {
 	const char* gpuTiming = getenv("E2EGL_FRAMEFLOW_GPU");
 	if (gpuTiming && !strcmp(gpuTiming, "1") && hasExtension(gl_extensions, "GL_EXT_disjoint_timer_query"))
 		m_gpuTimer.init();
-	if (hasExtension(gl_extensions, "GL_EXT_disjoint_timer_query") && m_frameGpu.init())
-		eDebug("[gEGLDC] GPU frame timer ready, counter bits elapsed=%d timestamp=%d", m_frameGpu.bits(GL_TIME_ELAPSED_EXT), m_frameGpu.bits(GL_TIMESTAMP_EXT));
-	else
-		eDebug("[gEGLDC] GPU frame timer unavailable");
+	{
+		eDebug("[gEGLDC] GL extensions: %s", gl_extensions ? gl_extensions : "");
+		eDebug("[gEGLDC] EGL extensions: %s", egl_extensions ? egl_extensions : "");
+		// Try even when not advertised: some drivers only export the entry points.
+		const std::string failure = m_frameGpu.init();
+		const std::string status = std::string(hasExtension(gl_extensions, "GL_EXT_disjoint_timer_query") ? "advertised, " : "not advertised, ") +
+			(failure.empty() ? "ready, elapsed bits " + std::to_string(m_frameGpu.bits(GL_TIME_ELAPSED_EXT)) + ", timestamp bits " + std::to_string(m_frameGpu.bits(GL_TIMESTAMP_EXT)) : failure);
+		gRenderTest::setGpuTimerStatus(status);
+		eDebug("[gEGLDC] GPU frame timer: %s", status.c_str());
+	}
 #endif
 #if defined(DREAMNEXTGEN) || defined(HAVE_VUPLUS_EGL) || defined(HAVE_VUPLUS_MIPSEL_EGL) || defined(HAVE_NXPL_EGL) || defined(HAVE_V3DPLATFORM_EGL) || defined(HAVE_AMLOGIC_FBDEV) || defined(HAVE_HISILICON_EGL) || defined(HAVE_DREAMBCM_EGL)
 	const bool bgra_upload = false;
@@ -1551,7 +1557,7 @@ void gEGLDC::logAndResetFrameStats([[maybe_unused]] gSelectionAnimation* selecti
 	if (eglGetCurrentContext() == m_egl_context && m_egl_context != EGL_NO_CONTEXT) {
 		gFrameGpuTimer::Sample gpu;
 		while (m_frameGpu.poll(gpu))
-			gRenderTest::recordGpuFrame(gpu.frameStartUs, gpu.ns[gFrameGpuTimer::Scene], gpu.ns[gFrameGpuTimer::Present]);
+			gRenderTest::recordGpuFrame(gpu.frameStartUs, gpu.ns[gFrameGpuTimer::Scene], gpu.ns[gFrameGpuTimer::Present], gpu.disjoint);
 	}
 #endif
 	resetFrameStats(now_us);

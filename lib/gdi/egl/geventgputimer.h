@@ -7,6 +7,8 @@
 #include <GLES2/gl2.h>
 #endif
 #include <GLES2/gl2ext.h>
+#include <dlfcn.h>
+#include <string>
 
 // TestLab only. Queries are owned by one EGL context and the render thread.
 // GL_EXT_disjoint_timer_query forbids nested time-elapsed queries, so at most
@@ -22,16 +24,26 @@ struct gGpuQueryApi {
 	PFNGLGETQUERYOBJECTUI64VEXTPROC result = nullptr;
 #endif
 
+	// Some drivers export the entry points without returning them from eglGetProcAddress.
+	template <typename T>
+	static T proc(const char* name)
+	{
+		void* function = reinterpret_cast<void*>(eglGetProcAddress(name));
+		if (!function)
+			function = dlsym(RTLD_DEFAULT, name);
+		return reinterpret_cast<T>(function);
+	}
+
 	bool load()
 	{
 #ifdef GL_EXT_disjoint_timer_query
-		gen = reinterpret_cast<PFNGLGENQUERIESEXTPROC>(eglGetProcAddress("glGenQueriesEXT"));
-		remove = reinterpret_cast<PFNGLDELETEQUERIESEXTPROC>(eglGetProcAddress("glDeleteQueriesEXT"));
-		beginQuery = reinterpret_cast<PFNGLBEGINQUERYEXTPROC>(eglGetProcAddress("glBeginQueryEXT"));
-		endQuery = reinterpret_cast<PFNGLENDQUERYEXTPROC>(eglGetProcAddress("glEndQueryEXT"));
-		queryiv = reinterpret_cast<PFNGLGETQUERYIVEXTPROC>(eglGetProcAddress("glGetQueryivEXT"));
-		available = reinterpret_cast<PFNGLGETQUERYOBJECTUIVEXTPROC>(eglGetProcAddress("glGetQueryObjectuivEXT"));
-		result = reinterpret_cast<PFNGLGETQUERYOBJECTUI64VEXTPROC>(eglGetProcAddress("glGetQueryObjectui64vEXT"));
+		gen = proc<PFNGLGENQUERIESEXTPROC>("glGenQueriesEXT");
+		remove = proc<PFNGLDELETEQUERIESEXTPROC>("glDeleteQueriesEXT");
+		beginQuery = proc<PFNGLBEGINQUERYEXTPROC>("glBeginQueryEXT");
+		endQuery = proc<PFNGLENDQUERYEXTPROC>("glEndQueryEXT");
+		queryiv = proc<PFNGLGETQUERYIVEXTPROC>("glGetQueryivEXT");
+		available = proc<PFNGLGETQUERYOBJECTUIVEXTPROC>("glGetQueryObjectuivEXT");
+		result = proc<PFNGLGETQUERYOBJECTUI64VEXTPROC>("glGetQueryObjectui64vEXT");
 		return gen && remove && beginQuery && endQuery && available && result;
 #else
 		return false;
@@ -176,17 +188,29 @@ public:
 	struct Sample {
 		unsigned long long frameStartUs = 0;
 		unsigned long long ns[passes] = {};
+		bool disjoint = false;
 	};
 
-	bool init()
+	// Returns an empty string when ready, otherwise why the timer is off.
+	std::string init()
 	{
 #ifdef GL_EXT_disjoint_timer_query
-		if (api.load())
-			for (auto& slot : slots)
-				api.gen(passes, slot.ids);
-		return slots[frames - 1].ids[0] != 0;
+		if (!api.load())
+			return "entry points missing";
+		for (auto& slot : slots)
+			api.gen(passes, slot.ids);
+		if (!slots[frames - 1].ids[0])
+			return "no query objects";
+		while (glGetError() != GL_NO_ERROR) {}
+		api.beginQuery(GL_TIME_ELAPSED_EXT, slots[0].ids[0]);
+		api.endQuery(GL_TIME_ELAPSED_EXT);
+		if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
+			release(true);
+			return "time elapsed query error " + std::to_string(error);
+		}
+		return {};
 #else
-		return false;
+		return "built without GL_EXT_disjoint_timer_query";
 #endif
 	}
 
@@ -264,6 +288,7 @@ public:
 	}
 
 	// Returns the oldest finished frame once all of its queries are available.
+	// A disjoint sample spans a GPU clock change and must not be used.
 	bool poll(Sample& sample)
 	{
 #ifdef GL_EXT_disjoint_timer_query
@@ -288,22 +313,10 @@ public:
 		}
 		first = (first + 1) % frames;
 		--pending;
-		if (gGpuQueryApi::disjoint()) {
-			++disjoints;
-			return false;
-		}
+		sample.disjoint = gGpuQueryApi::disjoint();
 		return true;
 #else
 		return false;
-#endif
-	}
-
-	unsigned int disjointCount() const
-	{
-#ifdef GL_EXT_disjoint_timer_query
-		return disjoints;
-#else
-		return 0;
 #endif
 	}
 
@@ -317,7 +330,7 @@ private:
 	};
 	gGpuQueryApi api;
 	Slot slots[frames];
-	unsigned int first = 0, pending = 0, disjoints = 0;
+	unsigned int first = 0, pending = 0;
 	unsigned int active = passes;
 	bool open = false;
 #endif

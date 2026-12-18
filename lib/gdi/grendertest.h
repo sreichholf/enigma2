@@ -31,7 +31,8 @@ public:
 #ifndef SWIG
 	static bool capturing();
 	static void recordGpu(unsigned long long startUs, unsigned long long ns);
-	static void recordGpuFrame(unsigned long long frameStartUs, unsigned long long sceneNs, unsigned long long presentNs);
+	static void setGpuTimerStatus(const std::string& status);
+	static void recordGpuFrame(unsigned long long frameStartUs, unsigned long long sceneNs, unsigned long long presentNs, bool disjoint);
 	static unsigned long long captureTime();
 	static void recordDequeue(unsigned long long submitted, unsigned int depth);
 	static void recordFrame(const gRenderTestFrame& frame);

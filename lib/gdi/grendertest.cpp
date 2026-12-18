@@ -17,6 +17,9 @@ std::vector<gRenderTestFrame> captureFrames;
 unsigned int captureLimit = 0;
 unsigned int captureDropped = 0;
 unsigned long long captureStart = 0;
+std::string gpuTimerStatus = "not initialised";
+unsigned int captureGpuFrames = 0;
+unsigned int captureGpuDisjoint = 0;
 
 // The render thread consumes the queue and finishes the frame. Never take
 // the capture mutex while holding the command queue lock.
@@ -55,6 +58,7 @@ bool gRenderTest::startCapture(int limit)
 	captureFrames.clear();
 	captureFrames.reserve(captureLimit);
 	captureDropped = 0;
+	captureGpuFrames = captureGpuDisjoint = 0;
 	captureStart = monotonicUs();
 	captureActive.store(true);
 	return true;
@@ -84,11 +88,22 @@ void gRenderTest::recordGpu(unsigned long long startUs, unsigned long long ns)
 	}
 }
 
-void gRenderTest::recordGpuFrame(unsigned long long frameStartUs, unsigned long long sceneNs, unsigned long long presentNs)
+void gRenderTest::setGpuTimerStatus(const std::string& status)
+{
+	std::lock_guard<std::mutex> lock(captureMutex);
+	gpuTimerStatus = status;
+}
+
+void gRenderTest::recordGpuFrame(unsigned long long frameStartUs, unsigned long long sceneNs, unsigned long long presentNs, bool disjoint)
 {
 	std::lock_guard<std::mutex> lock(captureMutex);
 	if (!captureActive.load() || frameStartUs < captureStart)
 		return;
+	++captureGpuFrames;
+	if (disjoint) {
+		++captureGpuDisjoint;
+		return;
+	}
 	// Results arrive a few frames late; the frame started where its interval began.
 	for (auto it = captureFrames.rbegin(); it != captureFrames.rend(); ++it) {
 		auto& values = it->values;
@@ -140,6 +155,8 @@ std::string gRenderTest::stopCapture()
 	std::vector<gRenderTestFrame> frames;
 	unsigned int dropped;
 	unsigned long long start, end;
+	std::string timerStatus;
+	unsigned int gpuFrames, gpuDisjoint;
 	{
 		std::lock_guard<std::mutex> lock(captureMutex);
 		captureActive.store(false);
@@ -147,11 +164,14 @@ std::string gRenderTest::stopCapture()
 		dropped = captureDropped;
 		start = captureStart;
 		end = monotonicUs();
+		timerStatus = gpuTimerStatus;
+		gpuFrames = captureGpuFrames;
+		gpuDisjoint = captureGpuDisjoint;
 	}
 	std::ostringstream result;
 	const bool timed = std::any_of(frames.begin(), frames.end(), [](const auto& frame) { return frame.values[gRenderTestFrame::gpuEventNs] != 0; });
 	const bool frameTimed = std::any_of(frames.begin(), frames.end(), [](const auto& frame) { return frame.values[gRenderTestFrame::gpuSceneNs] || frame.values[gRenderTestFrame::gpuPresentNs]; });
-	result << "{\"schema\":7,\"gpuTimerQuery\":" << (timed ? "true" : "false") << ",\"gpuFrameQuery\":" << (frameTimed ? "true" : "false") << ",\"probe\":" << probe()
+	result << "{\"schema\":7,\"gpuTimerQuery\":" << (timed ? "true" : "false") << ",\"gpuFrameQuery\":" << (frameTimed ? "true" : "false") << ",\"probe\":" << probe() << ",\"gpuFrameTimer\":\"" << timerStatus << "\",\"gpuFrames\":" << gpuFrames << ",\"gpuDisjoint\":" << gpuDisjoint
 		<< ",\"scanoutConfirmed\":false,\"startUs\":" << start
 		<< ",\"endUs\":" << end << ",\"dropped\":" << dropped
 		<< ",\"columns\":[\"endUs\",\"intervalUs\",\"drawUs\",\"swapUs\",\"fillUs\",\"rectUs\",\"blitUs\",\"textUs\",\"copyUs\",\"uploadBytes\",\"uploads\",\"ionUploads\",\"ionAvoidedBytes\",\"clutUploads\",\"convertedUploads\",\"fillOps\",\"gradientOps\",\"roundedOps\",\"blitOps\",\"glyphs\",\"frameCopies\",\"copyPixels\",\"rgb565Uploads\",\"dmabufImports\",\"importFailures\",\"cpuUploadBytes\",\"importedBytes\",\"nativeWrites\",\"nativeWaitUs\",\"nativeSyncUs\",\"nativeSyncFailures\",\"nativeBytes\",\"contentBlits\",\"contentBytes\",\"snapshotPixels\",\"snapshotAllocations\",\"eventFrames\",\"lateUs\",\"selectionFrames\",\"lagPx\",\"pressToSwapUs\",\"damagePixels\",\"queueDepth\",\"queueAgeUs\",\"eventStartUs\",\"gpuEventNs\",\"pressUs\",\"invalidatedUs\",\"submittedUs\",\"dispatchedUs\",\"missedSlots\",\"finishUs\",\"sceneFinishUs\",\"gpuSceneNs\",\"gpuPresentNs\"],\"frames\":[";
