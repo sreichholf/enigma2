@@ -3097,8 +3097,10 @@ void gEGLDC::verifySceneCopy() {
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_scene_framebuffer);
 		glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-	} else
+	} else if (gRenderProbing(probeCopySimple | probeCopySimpleFiltered))
 		drawSceneCopySimple(gRenderProbing(probeCopySimpleFiltered));
+	else
+		m_texture_shader.drawFrameCopy(m_scene_frame_texture, 0, 0);
 	const size_t count = (size_t)w * h;
 	std::vector<uint32_t> copy(count), scene(count);
 	glPixelStorei(GL_PACK_ALIGNMENT, 4);
