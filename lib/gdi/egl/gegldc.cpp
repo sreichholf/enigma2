@@ -1274,7 +1274,7 @@ bool gEGLDC::initEGL() {
 		// Try even when not advertised: some drivers only export the entry points.
 		const std::string failure = m_frameGpu.init();
 		const std::string status = std::string(hasExtension(gl_extensions, "GL_EXT_disjoint_timer_query") ? "advertised, " : "not advertised, ") +
-			(failure.empty() ? "ready, elapsed bits " + std::to_string(m_frameGpu.bits(GL_TIME_ELAPSED_EXT)) + ", timestamp bits " + std::to_string(m_frameGpu.bits(GL_TIMESTAMP_EXT)) : failure);
+			(failure.empty() ? std::string(m_frameGpu.usesCoreQueries() ? "core queries" : "extension queries") + " ready, elapsed bits " + std::to_string(m_frameGpu.bits(GL_TIME_ELAPSED_EXT)) + ", timestamp bits " + std::to_string(m_frameGpu.bits(GL_TIMESTAMP_EXT)) : failure);
 		gRenderTest::setGpuTimerStatus(status);
 		eDebug("[gEGLDC] GPU frame timer: %s", status.c_str());
 	}

@@ -34,15 +34,17 @@ struct gGpuQueryApi {
 		return reinterpret_cast<T>(function);
 	}
 
-	bool load()
+	// core: the GLES3 query object functions, for drivers that accept the
+	// time-elapsed target without advertising the extension.
+	bool load(bool core = false)
 	{
 #ifdef GL_EXT_disjoint_timer_query
-		gen = proc<PFNGLGENQUERIESEXTPROC>("glGenQueriesEXT");
-		remove = proc<PFNGLDELETEQUERIESEXTPROC>("glDeleteQueriesEXT");
-		beginQuery = proc<PFNGLBEGINQUERYEXTPROC>("glBeginQueryEXT");
-		endQuery = proc<PFNGLENDQUERYEXTPROC>("glEndQueryEXT");
-		queryiv = proc<PFNGLGETQUERYIVEXTPROC>("glGetQueryivEXT");
-		available = proc<PFNGLGETQUERYOBJECTUIVEXTPROC>("glGetQueryObjectuivEXT");
+		gen = proc<PFNGLGENQUERIESEXTPROC>(core ? "glGenQueries" : "glGenQueriesEXT");
+		remove = proc<PFNGLDELETEQUERIESEXTPROC>(core ? "glDeleteQueries" : "glDeleteQueriesEXT");
+		beginQuery = proc<PFNGLBEGINQUERYEXTPROC>(core ? "glBeginQuery" : "glBeginQueryEXT");
+		endQuery = proc<PFNGLENDQUERYEXTPROC>(core ? "glEndQuery" : "glEndQueryEXT");
+		queryiv = proc<PFNGLGETQUERYIVEXTPROC>(core ? "glGetQueryiv" : "glGetQueryivEXT");
+		available = proc<PFNGLGETQUERYOBJECTUIVEXTPROC>(core ? "glGetQueryObjectuiv" : "glGetQueryObjectuivEXT");
 		result = proc<PFNGLGETQUERYOBJECTUI64VEXTPROC>("glGetQueryObjectui64vEXT");
 		return gen && remove && beginQuery && endQuery && available && result;
 #else
@@ -195,22 +197,44 @@ public:
 	std::string init()
 	{
 #ifdef GL_EXT_disjoint_timer_query
-		if (!api.load())
+		const std::string extension = init(false);
+		if (extension.empty())
+			return {};
+		const std::string core = init(true);
+		return core.empty() ? std::string() : "extension: " + extension + "; core queries: " + core;
+#else
+		return "built without GL_EXT_disjoint_timer_query";
+#endif
+	}
+
+#ifdef GL_EXT_disjoint_timer_query
+	std::string init(bool core)
+	{
+		*this = {};
+		if (!api.load(core))
 			return "entry points missing";
+		while (glGetError() != GL_NO_ERROR) {}
 		for (auto& slot : slots)
 			api.gen(passes, slot.ids);
 		if (!slots[frames - 1].ids[0])
-			return "no query objects";
-		while (glGetError() != GL_NO_ERROR) {}
+			return "no query objects, error " + std::to_string(glGetError());
 		api.beginQuery(GL_TIME_ELAPSED_EXT, slots[0].ids[0]);
 		api.endQuery(GL_TIME_ELAPSED_EXT);
 		if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
 			release(true);
 			return "time elapsed query error " + std::to_string(error);
 		}
+		this->core = core;
 		return {};
+	}
+#endif
+
+	bool usesCoreQueries() const
+	{
+#ifdef GL_EXT_disjoint_timer_query
+		return core;
 #else
-		return "built without GL_EXT_disjoint_timer_query";
+		return false;
 #endif
 	}
 
@@ -308,7 +332,13 @@ public:
 			if (!slot.used[pass])
 				continue;
 			GLuint64 ns = 0;
-			api.result(slot.ids[pass], GL_QUERY_RESULT_EXT, &ns);
+			if (core) {
+				// The 64-bit getter belongs to the unadvertised extension; 32 bits hold 4 s.
+				GLuint value = 0;
+				api.available(slot.ids[pass], GL_QUERY_RESULT_EXT, &value);
+				ns = value;
+			} else
+				api.result(slot.ids[pass], GL_QUERY_RESULT_EXT, &ns);
 			sample.ns[pass] = ns;
 		}
 		first = (first + 1) % frames;
@@ -333,5 +363,6 @@ private:
 	unsigned int first = 0, pending = 0;
 	unsigned int active = passes;
 	bool open = false;
+	bool core = false;
 #endif
 };
