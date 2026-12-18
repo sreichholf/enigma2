@@ -1,7 +1,8 @@
 // Headless gEGLDC tests. They render through Mesa (llvmpipe) into an X11
 // window on Xvfb and check what was actually presented, read back from the
 // window with XGetImage. Built twice by run.sh: once on the preserved-swap
-// damage path and once (HAVE_LIBSDL) on the scene-framebuffer path.
+// damage path and once (HAVE_LIBSDL) on the scene-framebuffer path, which
+// run.sh also runs on a GLES2 context.
 #include <lib/gdi/egl/gegldc.h>
 #ifdef FRAMEFLOW_TEXT
 #include <lib/gdi/font.h>
@@ -66,6 +67,86 @@ extern "C" GLenum glGetError()
 	}
 	return real();
 }
+
+// FRAMEFLOW_FORCE_GLES2=1 refuses GLES3 contexts, so gEGLDC falls back to GLES2.
+extern "C" EGLContext eglCreateContext(EGLDisplay display, EGLConfig config, EGLContext share, const EGLint* attribs)
+{
+	using Real = EGLContext (*)(EGLDisplay, EGLConfig, EGLContext, const EGLint*);
+	static const Real real = (Real)dlsym(RTLD_NEXT, "eglCreateContext");
+	if (getenv("FRAMEFLOW_FORCE_GLES2"))
+		for (const EGLint* a = attribs; a && *a != EGL_NONE; a += 2)
+			if (a[0] == EGL_CONTEXT_CLIENT_VERSION && a[1] >= 3)
+				return EGL_NO_CONTEXT;
+	return real(display, config, share, attribs);
+}
+
+#ifdef HAVE_LIBSDL
+// Present capture. While armed, the last draw into the window framebuffer
+// names the texture it sampled, which on the scene path is the scene; just
+// before the swap, the window back buffer and that texture are read back,
+// both bottom-up RGBA.
+struct PresentCapture {
+	bool armed = false, gles3 = false, complete = true;
+	GLuint source = 0;
+	int swaps = 0;
+	std::vector<unsigned char> window, scene;
+};
+static PresentCapture s_present;
+
+extern "C" void glDrawArrays(GLenum mode, GLint first, GLsizei count)
+{
+	using Real = void (*)(GLenum, GLint, GLsizei);
+	static const Real real = (Real)dlsym(RTLD_NEXT, "glDrawArrays");
+	if (s_present.armed) {
+		GLint framebuffer = 0, texture = 0;
+		glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+		if (!framebuffer)
+			s_present.source = texture;
+	}
+	real(mode, first, count);
+}
+
+static void readPresent()
+{
+	const int w = 1280, h = 720;
+	PresentCapture& c = s_present;
+	++c.swaps;
+	c.window.assign(w * h * 4, 0);
+	c.scene.assign(w * h * 4, 0);
+	GLint framebuffer = 0, read = 0, pack = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+	// gEGLDC may leave a pixel pack buffer or a separate read framebuffer bound on GLES3.
+	if (c.gles3) {
+		glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+		glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, c.window.data());
+	GLuint scene = 0;
+	glGenFramebuffers(1, &scene);
+	glBindFramebuffer(GL_FRAMEBUFFER, scene);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, c.source, 0);
+	glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, c.scene.data());
+	c.complete = c.complete && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+	glDeleteFramebuffers(1, &scene);
+	if (c.gles3) {
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, pack);
+	}
+}
+
+extern "C" EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface)
+{
+	using Real = EGLBoolean (*)(EGLDisplay, EGLSurface);
+	static const Real real = (Real)dlsym(RTLD_NEXT, "eglSwapBuffers");
+	if (s_present.armed && s_present.source)
+		readPresent();
+	return real(display, surface);
+}
+#endif
 
 #ifdef FRAMEFLOW_PROFILE
 // Allocation profiling (run.sh PROFILE=1). Counts heap allocations whose
@@ -1607,6 +1688,133 @@ void testOSDRetryWhilePaused(Renderer& r)
 	CHECK(barSpan(r.screen()) == staticBar(3));
 }
 
+#ifdef HAVE_LIBSDL
+// Scene content with gradients, borders, alpha, odd sizes and text.
+void paintVaried(Renderer& r)
+{
+	r.clip(eRect(0, 0, W, H));
+	r.fill(eRect(0, 0, W, H), BACKGROUND);
+	r.rectangle(eRect(101, 57, 333, 211), BAR, 17, {rgb(BAR), rgb(0x0000ff)}, 3);
+	r.rectangle(eRect(513, 77, 201, 99), ROW, 9);
+	r.rectangle(eRect(731, 41, 287, 133), ROW, 0, {rgb(0x10ff20), rgb(0x2010ff), rgb(0xffff00)});
+	r.exec(gOpcode::setGradient, [&](gOpcode& o) { o.parm.gradient = new gOpcode::para::pgradient{{rgb(0xff00ff), rgb(0x00ffff)}, 2, false, 0}; });
+	r.radius(0);
+	r.background(0x123456);
+	r.exec(gOpcode::rectangle, [&](gOpcode& o) { o.parm.rectangle = new gOpcode::para::prectangle{eRect(1041, 211, 211, 377), true}; });
+	for (int i = 0; i < 7; ++i)
+		r.blit(s_content->icon, eRect(103 + i * 47, 301 + (i & 1) * 3, 40, 40), gPixmap::blitAlphaBlend);
+	r.blit(s_content->picture, eRect(777, 333, 251, 141), gPixmap::blitScale, 8);
+	r.blit(s_content->picture, eRect(607, 489, 97, 61), gPixmap::blitScale | gPixmap::blitAlphaBlend);
+	r.exec(gOpcode::setForegroundColorRGB, [&](gOpcode& o) { o.parm.setColorRGB = new gOpcode::para::psetColorRGB{gRGB(0x40, 0x80, 0xc0, 0x80)}; });
+	r.exec(gOpcode::fill, [&](gOpcode& o) { o.parm.fill = new gOpcode::para::pfillRect{eRect(900, 500, 123, 77)}; });
+	r.fill(eRect(0, H - 1, W, 1), 0xfedcba);
+	r.fill(eRect(W - 1, 0, 1, H), 0xabcdef);
+	r.fill(eRect(0, 0, 1, 1), 0x010203);
+#ifdef FRAMEFLOW_TEXT
+	if (textReady()) {
+		r.font(s_content->font);
+		r.text(eRect(117, 401, 513, 41), "Tatort: Der Tod ist unser ganzes Leben", TEXT);
+		r.text(eRect(119, 449, 377, 37), "Formel 1: Großer Preis von Österreich", 0xffcc00, LEFT, 2);
+		r.text(eRect(733, 601, 411, 43), "الجزيرة الإخبارية", TEXT, RIGHT);
+	}
+#endif
+}
+
+PresentCapture presentVaried(Renderer& r)
+{
+	s_present = PresentCapture();
+	s_present.gles3 = r.dc().getGLESVersion() >= 3;
+	s_present.armed = true;
+	paintVaried(r);
+	r.flush();
+	s_present.armed = false;
+	return s_present;
+}
+
+// Window pixels (bottom-up) that differ from the scene moved by (ox, oy); outside the scene the window must be clear.
+long presentDiffs(const PresentCapture& c, int ox, int oy)
+{
+	static const unsigned char clear[4] = {};
+	long diffs = 0;
+	for (int y = 0; y < H; ++y)
+		for (int x = 0; x < W; ++x) {
+			const int sx = x - ox, sy = y - oy;
+			const bool inside = sx >= 0 && sy >= 0 && sx < W && sy < H;
+			diffs += std::memcmp(&c.window[(y * W + x) * 4], inside ? &c.scene[(sy * W + sx) * 4] : clear, 4) != 0;
+		}
+	return diffs;
+}
+
+void testScenePresentIsExact(Renderer& r)
+{
+	const int offsets[][2] = {{0, 0}, {37, 23}, {-41, -17}, {5, -3}, {-1, 1}, {W / 2, H / 3}};
+	for (const auto& offset : offsets) {
+		CHECK(r.dc().setOSDPosition(offset[0], offset[1], W, H));
+		const PresentCapture c = presentVaried(r);
+		CHECK(c.swaps >= 1 && c.complete);
+		if (!c.swaps)
+			continue;
+		// The window is bottom-up, the OSD position top-down.
+		const long diffs = presentDiffs(c, offset[0], -offset[1]);
+		if (diffs)
+			std::fprintf(stderr, "  OSD at %d,%d: %ld window pixels differ from the scene\n", offset[0], offset[1], diffs);
+		CHECK(diffs == 0);
+	}
+	CHECK(r.dc().setOSDPosition(0, 0, W, H));
+}
+
+// A GL callback can leave every vertex attribute array of the default vertex
+// array enabled on a buffer far too small for any draw. The shaders' own
+// vertex arrays stay untouched; the present must not depend on that state.
+void testPresentIgnoresStrayAttributes(Renderer& r)
+{
+	const PresentCapture clean = presentVaried(r);
+	const bool gles3 = r.dc().getGLESVersion() >= 3;
+	GLuint buffer = 0;
+	GLint vertexArray = 0, enabled[8] = {};
+	auto onDefaultVertexArray = [&](const std::function<void()>& change) {
+		if (gles3) {
+			glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertexArray);
+			glBindVertexArray(0);
+		}
+		change();
+		if (gles3)
+			glBindVertexArray(vertexArray);
+	};
+	std::function<void()> stray = [&] {
+		onDefaultVertexArray([&] {
+			GLint arrayBuffer = 0;
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &arrayBuffer);
+			glGenBuffers(1, &buffer);
+			const float tiny[4] = {};
+			glBindBuffer(GL_ARRAY_BUFFER, buffer);
+			glBufferData(GL_ARRAY_BUFFER, sizeof(tiny), tiny, GL_STATIC_DRAW);
+			for (GLuint i = 0; i < 8; ++i) {
+				glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &enabled[i]);
+				glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, 64, nullptr);
+				glEnableVertexAttribArray(i);
+			}
+			glBindBuffer(GL_ARRAY_BUFFER, arrayBuffer);
+		});
+	};
+	std::function<void()> restore = [&] {
+		onDefaultVertexArray([&] {
+			for (GLuint i = 0; i < 8; ++i)
+				if (!enabled[i])
+					glDisableVertexAttribArray(i);
+			glDeleteBuffers(1, &buffer);
+		});
+	};
+	r.exec(gOpcode::invoke, [&](gOpcode& o) { o.parm.invoke = &stray; });
+	const PresentCapture strayed = presentVaried(r);
+	r.exec(gOpcode::invoke, [&](gOpcode& o) { o.parm.invoke = &restore; });
+	r.flush();
+	CHECK(clean.swaps >= 1 && strayed.swaps >= 1);
+	CHECK(strayed.window == clean.window);
+	CHECK(presentDiffs(strayed, 0, 0) == 0);
+}
+#endif
+
 // Fails fast instead of hanging when a renderer path falls back to a
 // synchronous loop, which never ends with the test-driven clock.
 void watchdog(int)
@@ -1936,7 +2144,11 @@ int main(int argc, char** argv)
 #endif
 	Content content;
 	s_content = &content;
-	std::printf("renderer path: %s\n", expectScene ? "scene framebuffer" : "preserved-swap damage");
+	std::printf("renderer path: %s, GLES%d\n", expectScene ? "scene framebuffer" : "preserved-swap damage", r.dc().getGLESVersion());
+	if (getenv("FRAMEFLOW_FORCE_GLES2") && r.dc().getGLESVersion() != 2) {
+		std::fprintf(stderr, "renderer did not fall back to GLES2\n");
+		return 1;
+	}
 #if defined(FRAMEFLOW_PROFILE) || defined(FRAMEFLOW_TIME)
 	if (argc > 2 && std::string(argv[1]) == "--profile")
 		return runProfile(r, argv[2]);
@@ -1973,6 +2185,10 @@ int main(int argc, char** argv)
 	run("glyphs keep their own atlas image per face, size and border", r, testGlyphAtlasKeys);
 	run("bordered glyphs share cached bitmaps safely", r, testBorderedGlyphCache);
 	run("ellipsis keeps the longest fitting prefix and draws it", r, testEllipsis);
+#endif
+#ifdef HAVE_LIBSDL
+	run("scene present is a texel-exact copy at every OSD offset", r, testScenePresentIsExact);
+	run("scene present ignores stray vertex attribute arrays", r, testPresentIgnoresStrayAttributes);
 #endif
 	return s_failures ? 1 : 0;
 }
