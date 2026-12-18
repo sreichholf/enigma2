@@ -2965,6 +2965,12 @@ bool gEGLDC::presentSceneFramebuffer() {
 	if (m_scene_frame_valid && !gRenderProbing(probeSkipCopy)) {
 		const eRect full_frame(0, 0, m_width, m_height);
 #if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
+		if (gRenderProbing(probeCopyVerify)) {
+			verifySceneCopy();
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			applyWindowViewport();
+			glDisable(GL_SCISSOR_TEST);
+		}
 		if (gRenderProbing(probeCopyBlit)) {
 			const bool scaled = surfaceWidth() != m_scene_frame_width || surfaceHeight() != m_scene_frame_height;
 			glBindFramebuffer(GL_READ_FRAMEBUFFER, m_scene_framebuffer);
@@ -2984,10 +2990,6 @@ bool gEGLDC::presentSceneFramebuffer() {
 		} else
 #endif
 			drawCopiedFrameTexture(m_scene_frame_texture, full_frame, full_frame, 1.0f, false);
-#if defined(ENABLE_GLES_TESTLAB) && defined(HAVE_GLES3)
-		if (gRenderProbing(probeCopyVerify))
-			verifySceneCopy();
-#endif
 	}
 	glDisable(GL_BLEND);
 #ifdef HAVE_DREAMBCM_EGL
@@ -3057,37 +3059,59 @@ void gEGLDC::drawSceneCopySimple(bool filtered) {
 	++m_frame_stats.frame_copy_draws;
 }
 
-// Probe: compare the window surface after the copy with the scene, for a few frames per probe setting.
+// Probe: run the minimal or blit copy into a scratch framebuffer and compare it with the scene,
+// for a few frames per probe setting. Reading back the window surface crashes this driver.
 void gEGLDC::verifySceneCopy() {
 	static int last_flags = -1, checks = 0;
+	static GLuint texture = 0, framebuffer = 0;
 	const int flags = gRenderProbeFlags.load(std::memory_order_relaxed);
 	if (flags != last_flags) {
 		last_flags = flags;
 		checks = 0;
 	}
-	if (checks >= 3 || surfaceWidth() != m_scene_frame_width || surfaceHeight() != m_scene_frame_height)
+	if (checks >= 3)
 		return;
 	++checks;
-	const size_t count = (size_t)m_scene_frame_width * m_scene_frame_height;
-	std::vector<uint32_t> window(count), scene(count);
+	const int w = m_scene_frame_width, h = m_scene_frame_height;
+	if (!texture) {
+		glGenTextures(1, &texture);
+		glBindTexture(GL_TEXTURE_2D, texture);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glGenFramebuffers(1, &framebuffer);
+		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+	glViewport(0, 0, w, h);
+	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+	glClear(GL_COLOR_BUFFER_BIT);
+	if (gRenderProbing(probeCopyBlit)) {
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_scene_framebuffer);
+		glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+	} else
+		drawSceneCopySimple(gRenderProbing(probeCopySimpleFiltered));
+	const size_t count = (size_t)w * h;
+	std::vector<uint32_t> copy(count), scene(count);
 	glPixelStorei(GL_PACK_ALIGNMENT, 4);
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-	glReadPixels(0, 0, m_scene_frame_width, m_scene_frame_height, GL_RGBA, GL_UNSIGNED_BYTE, window.data());
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, m_scene_framebuffer);
-	glReadPixels(0, 0, m_scene_frame_width, m_scene_frame_height, GL_RGBA, GL_UNSIGNED_BYTE, scene.data());
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, m_bound_framebuffer);
+	glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, copy.data());
+	glBindFramebuffer(GL_FRAMEBUFFER, m_scene_framebuffer);
+	glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, scene.data());
 	size_t differing = 0, nonzero = 0, first = count;
 	for (size_t i = 0; i < count; ++i) {
 		if (scene[i])
 			++nonzero;
-		if (window[i] != scene[i]) {
+		if (copy[i] != scene[i]) {
 			if (first == count)
 				first = i;
 			++differing;
 		}
 	}
-	eDebug("[gEGLDC] copy verify probe=0x%x differing=%zu of %zu scene_nonzero=%zu first=%zd window=%08x scene=%08x", flags, differing, count, nonzero,
-		first == count ? (ssize_t)-1 : (ssize_t)first, first == count ? 0 : window[first], first == count ? 0 : scene[first]);
+	eDebug("[gEGLDC] copy verify probe=0x%x differing=%zu of %zu scene_nonzero=%zu first=%zd copy=%08x scene=%08x", flags, differing, count, nonzero,
+		first == count ? (ssize_t)-1 : (ssize_t)first, first == count ? 0 : copy[first], first == count ? 0 : scene[first]);
+	m_frame_stats.frame_copy_draws -= gRenderProbing(probeCopyBlit) ? 0 : 1;
 }
 #endif
 
