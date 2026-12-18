@@ -75,7 +75,7 @@ class RenderMeasurements:
 		resultPath = join(self.resultDirectory, f"{self.runId}.json")
 		temporaryPath = join(self.resultDirectory, f"{self.runId}.tmp")
 		with open(temporaryPath, "w", encoding="utf-8") as resultFile:
-			dump({"metadata": self.metadata, "runs": self.runs}, resultFile, indent=2, ensure_ascii=False)
+			dump({"metadata": self.metadata, "runs": self.runs}, resultFile, separators=(",", ":"), ensure_ascii=False)
 		replace(temporaryPath, resultPath)
 		with open(join(self.resultDirectory, f"{self.runId}.csv"), "w", newline="", encoding="utf-8") as csvFile:
 			csvWriter = writer(csvFile)
@@ -509,7 +509,9 @@ class GlesTestLabScreen(Screen):
 			if not renderer.get("gpuTimerQuery"):
 				run["unsupported"].append("No GPU event timing samples")
 			self.measurements.runs.append(run)
-			self.saveResults()
+			# The file holds every run so far; rewriting it blocks the mainloop, so a plan saves once at its end.
+			if status != "complete" or not self.queue:
+				self.saveResults()
 			rss = NumberScaler().scale(after.get("VmRSS", 0), style="Iec", maxNumLen=3, decimals=1)
 			self["status"].setText(f"{len(frames)} Renderer-Abschlüsse · CPU {run['cpuSeconds']:.2f} s · Draw p95 {run['drawUs'].get('p95', 0)} µs · Present-Aufruf p95 {run['swapUs'].get('p95', 0)} µs\nRSS {rss} · dma-buf {run['totals'].get('dmabufImports', 0)} · native Writes {run['totals'].get('nativeWrites', 0)} · Sync-Fehler {run['totals'].get('nativeSyncFailures', 0)}")
 		self.phase = None
