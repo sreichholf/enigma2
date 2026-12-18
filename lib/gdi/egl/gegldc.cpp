@@ -3000,8 +3000,14 @@ bool gEGLDC::presentSceneFramebuffer() {
 		glFlush();
 	else if (!gRenderProbing(probeNoPresentFinish))
 #endif
+#ifdef HWDM7252S
+	// VC5 displays a buffer only after its render fence, so submitting is enough;
+	// waiting here would keep the CPU from preparing the next frame.
+	glFlush();
+#else
 	// The old Broadcom driver can expose an unfinished render-to-texture frame.
 	glFinish();
+#endif
 #ifdef ENABLE_GLES_TESTLAB
 	m_frame_stats.finishUs += e2eglNowUs() - finish_start_us;
 #endif
