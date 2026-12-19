@@ -895,6 +895,12 @@ and remaining uncertainty here. Receiver results are currently unverified.
   antialiased corner pixels differ by one level per channel, from varying
   interpolation over smaller triangles. Gradients and borders keep one
   full-area draw. Device fill-rate is unmeasured.
+  With a scaled OSD the old corner scissor rounded outward to whole pixels,
+  so a translucent colour was blended twice where a corner meets a band. At
+  2/3 and 3/4 scale, 218 and 201 seam pixels were too red. Corner and band
+  geometry now share the projected edge, so each pixel is drawn once.
+  "translucent rounded corners are drawn once on a scaled OSD" checks this:
+  8.0-next fails it, FrameFlow passes it on every variant.
   CPU time to submit the rounded list paint (median of 5 runs, llvmpipe with
   rasterization deferred to the flush, one pinned core): `8.0-next` 163 µs,
   plus shader-state and shader-uniforms 157 µs, plus one-pass corners 133 µs

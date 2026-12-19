@@ -125,6 +125,7 @@ Animation frames and idle wakeups:
 Rounded corners pixel check:
 - Preserved path: identical.
 - Scene path: 4 antialiased pixels differ by 1/255.
+- Scaled OSD (2/3, 3/4), preserved path: the old scissored corners blended translucent seam pixels twice (218 and 201 pixels); now drawn once. Checked by "translucent rounded corners are drawn once on a scaled OSD".
 
 Device numbers: none yet. On receivers, the `[e2egl:frame]` trace logs `rect_us`, `round=`, `blit_us`, `text_us` and so on per frame.
 
