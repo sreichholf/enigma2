@@ -1608,6 +1608,46 @@ ePoint mapped(const eRect& osd, ePoint point)
 	return ePoint(osd.x() + point.x() * osd.width() / W, osd.y() + point.y() * osd.height() / H);
 }
 
+// Translucent rounded rectangles with the OSD scaled by a fractional factor.
+// Each pixel is drawn once: where a corner meets a band no pixel may be
+// clearly redder than the fill, as one blended twice would be (0xc7 for 0x8f).
+// The corner and band shaders may round the same blend one level apart.
+void testScaledRoundedCoverage(Renderer& r)
+{
+	const eRect rects[] = {eRect(101, 57, 333, 211), eRect(513, 77, 201, 99), eRect(200, 400, 101, 61), eRect(731, 301, 287, 133)};
+	const int radii[] = {17, 9, 30, 50};
+	const gRGB translucent(0xff, 0, 0, 127);
+	for (const eRect& osd : {eRect(0, 0, W, H), eRect(0, 0, W * 2 / 3, H * 2 / 3), eRect(0, 0, W * 3 / 4, H * 3 / 4)}) {
+		CHECK(r.dc().setOSDPosition(osd.x(), osd.y(), osd.width(), osd.height()));
+		r.settle();
+		r.clip(eRect(0, 0, W, H));
+		r.fill(eRect(0, 0, W, H), BACKGROUND);
+		for (int i = 0; i < 4; ++i) {
+			r.radius(radii[i]);
+			r.exec(gOpcode::setBackgroundColorRGB, [&](gOpcode& o) { o.parm.setColorRGB = new gOpcode::para::psetColorRGB{translucent}; });
+			r.exec(gOpcode::rectangle, [&](gOpcode& o) { o.parm.rectangle = new gOpcode::para::prectangle{rects[i], true}; });
+		}
+		r.flush();
+		const Screen screen = r.screen();
+		const ePoint centre = mapped(osd, rects[0].center());
+		const unsigned int fill = screen.at(centre.x(), centre.y());
+		int brighter = 0;
+		for (unsigned int pixel : screen.pixels)
+			if ((pixel >> 16) > (fill >> 16) + 8)
+				++brighter;
+		if (brighter)
+			std::fprintf(stderr, "  OSD %dx%d: %d pixels redder than the fill %06x\n", osd.width(), osd.height(), brighter, fill);
+		CHECK(brighter == 0);
+		for (int i = 0; i < 4; ++i) {
+			const ePoint inside = mapped(osd, rects[i].center());
+			const unsigned int at = screen.at(inside.x(), inside.y());
+			CHECK(std::abs(int(at >> 16) - int(fill >> 16)) <= 1 && (at & 0xffff) == (fill & 0xffff));
+		}
+	}
+	CHECK(r.dc().setOSDPosition(0, 0, W, H));
+	r.settle();
+}
+
 // Saving the frame for an OSD move fails once. The old mapping stays on
 // screen (no blank OSD) and the move completes on the scheduled retry.
 void testOSDCaptureFailure(Renderer& r)
@@ -2173,6 +2213,7 @@ int main(int argc, char** argv)
 #ifdef HAVE_LIBSDL
 	run("overlapping window animations", r, testOverlappingWindowAnimations);
 #endif
+	run("translucent rounded corners are drawn once on a scaled OSD", r, testScaledRoundedCoverage);
 	run("offset multi-rectangle clip preserves scaled blit bands", r, testClippedPaint);
 #ifdef FRAMEFLOW_TEXT
 	run("offset multi-rectangle text clip on GLES and software", r, testClippedText);
