@@ -30,7 +30,7 @@ if [ "${BUILD_CHECK:-0}" = 1 ]; then
 	check -DHAVE_HISILICON_ACCEL $shared
 	check -I"$build/sync" $shared
 	check -DHAVE_EGL $shared $egl $shaders
-	check -DHAVE_EGL -DHAVE_GLES3 -DENABLE_GLES_TESTLAB $shared $egl $shaders lib/gdi/grendertest.cpp
+	check -DHAVE_EGL -DHAVE_GLES3 -DENABLE_GLES_TESTLAB -DGEGLDC_CHECK_STATE $shared $egl $shaders lib/gdi/grendertest.cpp
 	check -I"$build/sync" -DHAVE_EGL $shared $egl
 fi
 compile -DHAVE_EGL -DENABLE_GLES_TESTLAB tests/frameflow/capture.cpp lib/gdi/grendertest.cpp -o "$build/capture"
@@ -84,9 +84,10 @@ startXvfb() {
 	[ -s "$build/display" ] || { echo "Xvfb did not start" >&2; exit 1; }
 }
 if [ "${RENDER_CHECK:-0}" = 1 ]; then
-	render "$build/renderer-preserved" &
+	# The tests compare gEGLDC's tracked GL state with GL; PROFILE leaves the queries out.
+	render "$build/renderer-preserved" -DGEGLDC_CHECK_STATE &
 	preserved=$!
-	render "$build/renderer-scene" -DHAVE_LIBSDL $(pkg-config --cflags sdl2)
+	render "$build/renderer-scene" -DGEGLDC_CHECK_STATE -DHAVE_LIBSDL $(pkg-config --cflags sdl2)
 	wait "$preserved"
 	startXvfb
 	for variant in preserved scene; do
