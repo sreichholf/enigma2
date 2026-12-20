@@ -902,11 +902,14 @@ and remaining uncertainty here. Receiver results are currently unverified.
   "translucent rounded corners are drawn once on a scaled OSD" checks this:
   8.0-next fails it, FrameFlow passes it on every variant.
   On an odd side with the radius at least half of it, the corner squares
-  share a row or column. In replace mode (legacy fills) each corner then gets
-  its own draw, since one coverage draw would apply the shared pixel twice.
-  Source-over fills still blend that shared row twice, as 8.0-next does with
-  its per-corner scissored draws (81 pixels for an 81x41 rectangle with
-  radius 40); not fixed yet.
+  and bands shared the middle row or column, so source-over fills blended it
+  twice (8.0-next does the same with its per-corner scissored draws: 81
+  pixels for an 81x41 rectangle with radius 40). The bottom and right pieces
+  now end one short there, so all pieces are disjoint and every pixel is
+  drawn once in both blend modes; all corners go in one draw again.
+  "pill-shaped rounded rectangles draw each pixel once" checks this. The
+  GlesTestLab shape check (`perf/gles-draw-state-safe`) does the same on a
+  receiver.
   CPU time to submit the rounded list paint (median of 5 runs, llvmpipe with
   rasterization deferred to the flush, one pinned core): `8.0-next` 163 µs,
   plus shader-state and shader-uniforms 157 µs, plus one-pass corners 133 µs
