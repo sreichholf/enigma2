@@ -1648,6 +1648,42 @@ void testScaledRoundedCoverage(Renderer& r)
 	r.settle();
 }
 
+// Pill shapes: an odd side with the radius at least half of it, where the
+// corner squares would share the middle row or column. Each pixel is drawn
+// once, blended (source-over) or replaced (legacy fills).
+void testOverlappingRoundedCorners(Renderer& r)
+{
+	const eRect rects[] = {eRect(400, 600, 81, 41), eRect(600, 500, 41, 81), eRect(800, 500, 41, 41), eRect(900, 500, 61, 21)};
+	const int radii[] = {40, 40, 30, 15};
+	const int edges[] = {15, 15, 15, 5};
+	for (bool useNew : {true, false}) {
+		r.clip(eRect(0, 0, W, H));
+		r.fill(eRect(0, 0, W, H), BACKGROUND);
+		for (int i = 0; i < 4; ++i) {
+			r.exec(gOpcode::setRadius, [&](gOpcode& o) { o.parm.radius = new gOpcode::para::pradius{radii[i], edges[i]}; });
+			r.exec(gOpcode::setBackgroundColorRGB, [&](gOpcode& o) { o.parm.setColorRGB = new gOpcode::para::psetColorRGB{gRGB(0x60, 0, 0, 127)}; });
+			r.exec(gOpcode::rectangle, [&](gOpcode& o) { o.parm.rectangle = new gOpcode::para::prectangle{rects[i], useNew}; });
+		}
+		r.flush();
+		const Screen screen = r.screen();
+		// Blended once over the background the fill stays below 0x48 red, and a
+		// replaced pixel is 0x60; drawn twice they reach 0x50 and 0xc0.
+		const unsigned int limit = useNew ? 0x4c : 0x68;
+		int doubled = 0;
+		for (const eRect& rect : rects)
+			for (int y = rect.top(); y < rect.bottom(); ++y)
+				for (int x = rect.left(); x < rect.right(); ++x)
+					if ((screen.at(x, y) >> 16) > limit)
+						++doubled;
+		if (doubled)
+			std::fprintf(stderr, "  %s: %d pixels drawn twice\n", useNew ? "source-over" : "replace", doubled);
+		CHECK(doubled == 0);
+		for (const eRect& rect : rects)
+			CHECK((screen.at(rect.center().x(), rect.center().y()) >> 16) > 0x30);
+	}
+	r.radius(0);
+}
+
 // Saving the frame for an OSD move fails once. The old mapping stays on
 // screen (no blank OSD) and the move completes on the scheduled retry.
 void testOSDCaptureFailure(Renderer& r)
@@ -2214,6 +2250,7 @@ int main(int argc, char** argv)
 	run("overlapping window animations", r, testOverlappingWindowAnimations);
 #endif
 	run("translucent rounded corners are drawn once on a scaled OSD", r, testScaledRoundedCoverage);
+	run("pill-shaped rounded rectangles draw each pixel once", r, testOverlappingRoundedCorners);
 	run("offset multi-rectangle clip preserves scaled blit bands", r, testClippedPaint);
 #ifdef FRAMEFLOW_TEXT
 	run("offset multi-rectangle text clip on GLES and software", r, testClippedText);
