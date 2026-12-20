@@ -537,6 +537,41 @@ void testContentPaint(Renderer& r)
 #endif
 }
 
+void testClippedPaint(Renderer& r)
+{
+	const ePoint offset(30, 20);
+	const gRegion bands = gRegion(eRect(0, 0, 20, 5)) | gRegion(eRect(2, 5, 18, 7));
+	r.exec(gOpcode::setOffset, [&](gOpcode& o) { o.parm.setOffset = new gOpcode::para::psetOffset{offset, 0}; });
+	r.exec(gOpcode::setClip, [&](gOpcode& o) { o.parm.clip = new gOpcode::para::psetClip{bands}; });
+	r.fill(eRect(0, 0, 22, 12), 0x00ffff);
+	r.rectangle(eRect(0, 0, 3, 12), 0x00ff00, 0);
+
+	ePtr<gPixmap> pixmap = new gPixmap(eSize(4, 4), 32);
+	pixmap->surface->transparent = true;
+	const unsigned int colours[] = {0xffff0000, 0xff0000ff, 0xff00ff00, 0xffffffff};
+	for (int y = 0; y < 4; ++y) {
+		auto* pixels = reinterpret_cast<unsigned int*>(static_cast<unsigned char*>(pixmap->surface->data) + y * pixmap->surface->stride);
+		std::fill_n(pixels, 4, colours[y]);
+	}
+	r.exec(gOpcode::blit, [&](gOpcode& o) {
+		pixmap->AddRef();
+		o.parm.blit = new gOpcode::para::pblit{pixmap, gPixmap::blitScale | gPixmap::blitAlphaBlend,
+			eRect(4, 0, 12, 12), eRect(1, 0, 13, 12)};
+	});
+	r.flush();
+
+	const Screen screen = r.screen();
+	const auto at = [&](int x, int y) { return screen.at(x + offset.x(), y + offset.y()); };
+	CHECK(at(0, 1) == 0x00ff00);
+	CHECK(at(0, 6) == BACKGROUND);
+	// Merging the two bands after clipping to the destination would
+	// sample blue here. The first band's source rectangle is one row high.
+	CHECK(at(4, 4) == 0xff0000);
+	CHECK(at(4, 6) == 0x0000ff);
+	CHECK(at(15, 6) == 0x00ffff);
+	CHECK(at(20, 6) == BACKGROUND);
+}
+
 void testStaticPaint(Renderer& r)
 {
 	r.paintScreen(0);
@@ -1151,5 +1186,6 @@ int main(int argc, char** argv)
 #ifdef HAVE_LIBSDL
 	run("overlapping window animations", r, testOverlappingWindowAnimations);
 #endif
+	run("offset multi-rectangle clip preserves scaled blit bands", r, testClippedPaint);
 	return s_failures ? 1 : 0;
 }

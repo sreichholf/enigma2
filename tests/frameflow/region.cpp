@@ -19,7 +19,7 @@ void* operator new(size_t bytes)
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, size_t) noexcept { std::free(p); }
 
-static void compare(const gRegion& a, const eRect& box)
+static void compare(const gRegion& a, const eRect& box, gRegion& scratch)
 {
 	const gRegion b(box);
 	gRegion reference;
@@ -28,6 +28,11 @@ static void compare(const gRegion& a, const eRect& box)
 	assert(reference == direct && reference.extends == direct.extends);
 	gRegion inplace = a;
 	inplace &= b;
+	assert(reference == inplace && reference.extends == inplace.extends);
+	scratch.intersect(a, box);
+	assert(reference == scratch && reference.extends == scratch.extends);
+	inplace = a;
+	inplace.intersect(inplace, box);
 	assert(reference == inplace && reference.extends == inplace.extends);
 }
 
@@ -39,6 +44,7 @@ int main()
 			for (int w : {-1, 0, 1, 3, 6})
 				for (int h : {-1, 0, 1, 2, 7})
 					boxes.emplace_back(x, y, w, h);
+	gRegion scratch;
 	for (const auto& a : boxes) {
 		const gRegion single(a);
 		gRegion self = single;
@@ -46,8 +52,8 @@ int main()
 		assert(self == single && self.extends == single.extends);
 		const auto multi = single | gRegion(eRect(8, 8, 3, 4));
 		for (const auto& b : boxes) {
-			compare(single, b);
-			compare(multi, b);
+			compare(single, b, scratch);
+			compare(multi, b, scratch);
 		}
 	}
 	gRegion row(eRect(0, 0, 900, 60));
@@ -58,4 +64,15 @@ int main()
 	std::printf("10000 in-place single rectangle clips: %zu allocations\n", allocations - before);
 	assert(allocations == before);
 	assert(row == clip);
+
+	scratch.intersect(row, eRect(2, 0, 898, 60));
+	const auto reusedBefore = allocations;
+	for (int i = 0; i < 10000; ++i) {
+		scratch.intersect(row, eRect(2, 0, 898, 60));
+		assert(scratch.rects.size() == 1 && scratch.extends == eRect(2, 0, 898, 60));
+		scratch.intersect(row, eRect(900, 0, 1, 60));
+		assert(scratch.rects.empty() && scratch.extends == eRect::emptyRect());
+	}
+	std::printf("20000 clips into a reused region: %zu allocations\n", allocations - reusedBefore);
+	assert(allocations == reusedBefore);
 }
