@@ -92,3 +92,5 @@ path captures the unscaled scene, so it checks 1:1 only. Results:
 <debug path>/gles-testlab/shapes/<run>/result.json and capture-<scale>.png.
 If the sheet still changes after 8 captures, the run is inconclusive, not
 passed.
+A scaled capture whose shapes still sit unchanged at their 1:1 place (the
+scene framebuffer is captured unscaled) is skipped and listed as not scaled.

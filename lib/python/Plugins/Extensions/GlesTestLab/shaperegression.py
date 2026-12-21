@@ -138,6 +138,8 @@ class ShapeCheckScreen(Screen):
 		self.started = monotonic()
 		self.results = []
 		self.unstable = []
+		self.notScaled = []
+		self.unscaledCrops = None
 		self.running = True
 		# The scene path captures the unscaled scene, so only 1:1 shows the drawing.
 		scales = shapecheck.SCALES if self.preserved else shapecheck.SCALES[:1]
@@ -222,12 +224,6 @@ class ShapeCheckScreen(Screen):
 			self.timer.start(RECAPTURE_MS, True)
 			return
 		scaleName = f"{self.scale[0]}x{self.scale[1]}"
-		if crops != self.previous:
-			self.unstable.append(scaleName)
-		for item, rect in zip(self.placed, rects):
-			result = shapecheck.checkShape(pixels, stride, rect)
-			result.update({"id": item["id"], "scale": scaleName, "size": [item["w"], item["h"]], "radius": item["radius"], "edges": item["edges"]})
-			self.results.append(result)
 		try:
 			with open(join(self.directory, f"capture-{scaleName}.png"), "wb") as pngFile:
 				pngFile.write(shapecheck.encodePng(bytes(shapecheck.crop(pixels, stride, 0, 0, width, height)), width, height))
@@ -235,6 +231,21 @@ class ShapeCheckScreen(Screen):
 			print(f"[GlesTestLab] Formen-Prüfung: PNG nicht gespeichert: {error}")
 		self.captureSize = (width, height)
 		self.timer.start(10, True)
+		if self.scale == (1, 1):
+			self.unscaledCrops = crops
+		elif self.unscaledCrops is not None:
+			# A capture of the scene framebuffer stays unscaled: the shapes then sit
+			# unchanged at their 1:1 place, and the scaled rects would miss them.
+			unscaledRects = [shapecheck.captureRect(item, (width, height), self.logicalSize, self.osdSize((1, 1)) if self.preserved else None) for item in self.placed]
+			if [shapecheck.crop(pixels, stride, *rect) for rect in unscaledRects] == self.unscaledCrops:
+				self.notScaled.append(scaleName)
+				return
+		if crops != self.previous:
+			self.unstable.append(scaleName)
+		for item, rect in zip(self.placed, rects):
+			result = shapecheck.checkShape(pixels, stride, rect)
+			result.update({"id": item["id"], "scale": scaleName, "size": [item["w"], item["h"]], "radius": item["radius"], "edges": item["edges"]})
+			self.results.append(result)
 
 	def failures(self):
 		return [result for result in self.results if result["doubled"] or not result["visible"]]
@@ -254,6 +265,7 @@ class ShapeCheckScreen(Screen):
 			"tolerance": shapecheck.TOLERANCE,
 			"status": status,
 			"unstable": self.unstable,
+			"notScaled": self.notScaled,
 			"seconds": round(monotonic() - self.started, 1),
 		}
 		path = join(self.directory, "result.json")
@@ -272,6 +284,8 @@ class ShapeCheckScreen(Screen):
 			lines.append(f"{result['scale']} {result['id']}: {reason} (Füllung {result['fill']}, Höchstwert {result['highest']})")
 		if len(failed) > 12:
 			lines.append(f"… und {len(failed) - 12} weitere")
+		if self.notScaled:
+			lines.append(f"Aufnahme nicht skaliert, übersprungen: {', '.join(self.notScaled)}")
 		if self.unstable:
 			lines.append(f"Nicht stabil, kein Urteil: {', '.join(self.unstable)}")
 		lines.append(f"Ergebnis: {path}")
