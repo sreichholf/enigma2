@@ -67,6 +67,10 @@ ePtr<gPixmap> eWidget::captureAnimationContent()
 
 bool eWidget::beginContentChange()
 {
+	const int duration = contentDuration > 0 ? contentDuration : contentAnimationDuration;
+	const unsigned long long now = gAnimationNowUs();
+	const bool rapid = contentChangedUs && now - contentChangedUs < duration * 1000ULL;
+	contentChangedUs = now;
 	if (contentTransition) {
 		cancelContentTransition(); // Rapid updates settle directly; no snapshot chain.
 		return false;
@@ -80,6 +84,7 @@ bool eWidget::beginContentChange()
 		return false;
 	const bool enabled = root->m_desktop->getStyleID() ? displayContentAnimationsEnabled : contentAnimationsEnabled;
 	if (contentDuration < 0 && !enabled) return false;
+	if (rapid) return false; // A fade would not finish before the next change.
 	contentTransition = gContentTransition::reserve(contentAnimationBytes());
 	if (!contentTransition) return false;
 	contentTransition->blitFlags = contentBlitFlags();

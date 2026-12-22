@@ -118,6 +118,7 @@ private:
 	std::shared_ptr<gContentTransition> contentTransition;
 	eAnimationTicker contentTicker;
 	int contentDuration = -1;
+	unsigned long long contentChangedUs = 0;
 	bool contentEligible = true;
 	bool contentAllowed = true;
 	bool contentWasTransparent = false;

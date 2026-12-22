@@ -129,6 +129,7 @@ class RunningTextBase(Renderer):  # Shared code of RunningText and VRunningText.
 				x, y = value.split(",")
 				self.W, self.H = int(x), int(y)
 		self.textLabel = eLabel(instance)
+		self.textLabel.setContentAnimation(0)  # Moving text never fades.
 		self.mTimer = eTimer()
 		self.mTimer.callback.append(self.movingLoop)
 
