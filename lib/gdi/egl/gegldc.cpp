@@ -3655,6 +3655,35 @@ void gEGLDC::drawBar(const eRect& area, const gBarStyle& bar) {
 	glDisable(GL_BLEND);
 }
 
+// Draws a window in front of the listbox over the bar in area.
+void gEGLDC::drawWindowCover(const gWindowCover& window, const eRect& area, const gBarStyle& bar) {
+	const eRect visible = area & window.rect;
+	if (visible.empty())
+		return;
+
+	glEnable(GL_BLEND);
+	glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	if (window.picture) {
+		const GLuint texture = m_texture_manager.getTexture(window.picture);
+		if (texture) {
+			const float width = window.rect.width(), height = window.rect.height();
+			const eRect source(visible.topLeft() - window.rect.topLeft(), visible.size());
+			m_texture_manager.setTextureFiltering(texture, false);
+			// Cut to the bar's outline: next to it the frame already contains the window.
+			m_texture_shader.drawTexture(visible.x(), visible.y(), visible.width(), visible.height(), texture, 1.0f, bar.pixmap ? 0 : bar.radius, bar.radius_edges,
+				source.left() / width, source.top() / height, source.right() / width, source.bottom() / height, gTextureShader::alphaTestOff, false,
+				area.x(), area.y(), area.width(), area.height());
+		}
+	} else {
+		glEnable(GL_SCISSOR_TEST);
+		setGlScissor(visible);
+		m_advanced_shader.drawAdvancedRect(window.rect.x(), window.rect.y(), window.rect.width(), window.rect.height(), window.radius, window.radius_edges, window.gradient,
+			window.gradient_orientation, true, 0, colorAlpha(window.color), window.color);
+		glDisable(GL_SCISSOR_TEST);
+	}
+	glDisable(GL_BLEND);
+}
+
 bool gEGLDC::runPendingSelectionTransition() {
 	gSelectionSpec spec;
 	gAnimationToken completion;
