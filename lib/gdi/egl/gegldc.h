@@ -108,6 +108,7 @@ private:
 		int style = 0;
 		int durationMs = 0;
 		bool explicitStyle = false;
+		gWindowCorners corners;
 		gAnimationToken completion;
 		PendingWindowAnimation() : active(false), show(true), rect(eRect()) {}
 	};
@@ -168,7 +169,7 @@ private:
 	GLuint m_compactNew = 0;
 	bool captureSceneTexture(GLuint& texture, const eRect& source);
 	void deleteCompactTextures();
-	void drawCompactTexture(GLuint texture, const eRect& dest, float alpha, bool blend);
+	void drawCompactTexture(GLuint texture, const eRect& dest, float alpha, bool blend, int radius = 0, uint8_t edges = 0);
 	GLuint m_last_frame_texture;
 	GLuint m_animation_frame_texture;
 	GLuint m_scene_frame_texture;
@@ -396,8 +397,8 @@ private:
 	void drawCopiedFrameTexture(GLuint texture, const eRect& dest, const eRect& source, float alpha, bool blend, const gRoundedClip* clip = nullptr);
 	eRect animatedWindowDestRect(const eRect& source, float visible_progress, bool show, int animation, float* alpha = 0) const;
 	eRect stripedWindowDamageRect(const eRect& source) const;
-	void drawAnimatedWindowTexture(GLuint texture, const eRect& source, float visible_progress, bool show, int animation);
-	void drawStripedWindowTexture(GLuint texture, const eRect& source, float visible_progress);
+	void drawAnimatedWindowTexture(GLuint texture, const eRect& source, float visible_progress, bool show, int animation, const gWindowCorners& corners);
+	void drawStripedWindowTexture(GLuint texture, const eRect& source, float visible_progress, const gWindowCorners& corners);
 	eRect clampToScreen(const eRect& rect) const;
 	eRect currentSpinnerRect() const;
 	gPixmap* currentSpinnerBackground() const;
