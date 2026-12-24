@@ -92,11 +92,7 @@ public:
 	int isTransparent() { return m_vis & wVisTransparent; }
 
 	/* m: 0 = not modal, 1 = modal, 2 = modal, dimming the full screen */
-	void setModal(int m) {
-		if (m) m_vis |= wVisModal; else m_vis &= ~wVisModal;
-		if (m == 2) m_vis |= wVisModalFull; else m_vis &= ~wVisModalFull;
-		invalidate();
-	}
+	void setModal(int m);
 	/* returns 0, 1 or 2, mirroring the setModal() argument */
 	int isModal() const { return (m_vis & wVisModalFull) ? 2 : (m_vis & wVisModal) ? 1 : 0; }
 

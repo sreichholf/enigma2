@@ -2415,6 +2415,34 @@ static gPixmap* smoothScaled(const gUnmanagedSurface* src, const eRect& pos, con
 	return result;
 }
 
+// A small picture in one color, stretched to dim an area. Larger ones are not worth the check.
+static bool is_single_color(const uint8_t* src, int stride, int width, int height, int dest_pixels) {
+	if (width <= 0 || height <= 0 || width * height > dest_pixels / 16)
+		return false;
+	const uint32_t color = *(const uint32_t*)src;
+	for (int y = 0; y < height; ++y, src += stride)
+		for (int x = 0; x < width; ++x)
+			if (((const uint32_t*)src)[x] != color)
+				return false;
+	return true;
+}
+
+// Same result as gRGB::alpha_blend() per pixel, two channels at a time. In normal memory, like eRowBlender.
+static void blend_single_color(uint8_t* dst, int stride, int width, int height, uint32_t color) {
+	const uint32_t alpha = color >> 24, rest = 256 - alpha;
+	const uint32_t rb = (color & 0x00FF00FF) * alpha, ag = (((color >> 8) & 0x000000FF) | 0x00FF0000) * alpha;
+	uint32_t line[512];
+	for (int y = 0; y < height; ++y, dst += stride) {
+		for (int x = 0; x < width; x += 512) {
+			const int count = std::min(width - x, 512);
+			memcpy(line, dst + x * 4, count * 4);
+			for (int i = 0; i < count; ++i)
+				line[i] = ((((line[i] & 0x00FF00FF) * rest + rb) >> 8) & 0x00FF00FF) | ((((line[i] >> 8) & 0x00FF00FF) * rest + ag) & 0xFF00FF00);
+			memcpy(dst + x * 4, line, count * 4);
+		}
+	}
+}
+
 void gPixmap::blit(const gPixmap& src, const eRect& _pos, const gRegion& clip, int cornerRadius, uint8_t edges, int flag) {
 	eRowBlender blender;
 	bool accel = (surface->data_phys && src.surface->data_phys);
@@ -2674,6 +2702,14 @@ void gPixmap::blit(const gPixmap& src, const eRect& _pos, const gRegion& clip, i
 		if (flag & blitScale) {
 			e2egl_trace_gpixmap_op("blit-scale-cpu", surface, area, 1, src.surface, flag);
 			e2egl_gpixmap_trace_scope trace_scope("blit-scale-cpu");
+			if ((flag & blitAlphaBlend) && surface->bpp == 32 && src.surface->bpp == 32) {
+				const uint8_t* srcptr = (const uint8_t*)src.surface->data + srcarea.left() * 4 + srcarea.top() * src.surface->stride;
+				if (is_single_color(srcptr, src.surface->stride, srcarea.width(), srcarea.height(), area.surface())) {
+					/* nothing to scale or filter */
+					blend_single_color((uint8_t*)surface->data + area.left() * 4 + area.top() * surface->stride, surface->stride, area.width(), area.height(), *(const uint32_t*)srcptr);
+					continue;
+				}
+			}
 			const gPixmap* picture = smoothPicture(pos & clip.extends & eRect(ePoint(0, 0), size()));
 			if (picture) {
 				blit(*picture, smoothArea, gRegion(area), 0, 0, flag & blitAlphaBlend);
