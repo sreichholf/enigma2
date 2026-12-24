@@ -696,6 +696,7 @@ void eWidget::setCornerRadius(int radius, uint8_t edges)
 {
 	m_cornerRadius = radius;
 	m_cornerRadiusEdges = edges;
+	recalcClipRegionsWhenVisible();
 	invalidate();
 }
 
