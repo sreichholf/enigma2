@@ -25,6 +25,8 @@ struct eWidgetDesktopCompBuffer
 	gRegion m_dirty_region;
 	gRegion m_background_region;
 	ePtr<gDC> m_dc;
+	/* the share of the animation memory limit, if it counts */
+	std::shared_ptr<gContentTransition> m_memory;
 	gRGB m_background_color;
 };
 
@@ -90,6 +92,9 @@ public:
 private:
 	ePtrList<eWidget> m_root;
 	gRegion roundedShape(eWidget *widget) const;
+	ePtr<gPixmap> dimPicture(const gRGB &color);
+	ePtr<gPixmap> m_dim_picture;
+	gRGB m_dim_color;
 	void calcWidgetClipRegion(eWidget *widget, gRegion &parent_visible, bool parent = true);
 	void paintBackground(eWidgetDesktopCompBuffer *comp);
 

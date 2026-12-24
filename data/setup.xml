@@ -1531,7 +1531,7 @@
 		<item level="0" text="Smooth list selection" description="Move only the list focus bar smoothly to its new position using e2egl.">config.misc.animation.listbox</item>
 		<item level="1" text="Fade changed widget content" description="Crossfade labels, picons and images. Rapid updates and scrolling text remain immediate.">config.misc.animation.widgetContent</item>
 		<item level="1" text="Widget fade duration (ms)" conditional="config.misc.animation.widgetContent.value">config.misc.animation.widgetDuration</item>
-		<item level="1" text="Animation memory limit" description="Shared limit for old and new widget content, including estimated texture storage. Changes appear immediately when the limit would be exceeded.">config.misc.animation.widgetMemory</item>
+		<item level="1" text="Animation memory limit" description="Shared limit for old and new widget content and translucent popups, including estimated texture storage. When the limit would be exceeded, changes appear immediately and popups do not show the windows behind them.">config.misc.animation.widgetMemory</item>
 		<item level="1" text="Fade display widgets" requires="ContentAnimationDisplay" description="Enable content fades on a display whose renderer supports them.">config.misc.animation.displayWidgets</item>
 		<item level="1" text="Wizard step transitions" description="Slide wizard steps in their navigation direction after the previous step has finished hiding.">config.misc.animation.wizardSteps</item>
 		<item level="1" text="Picture player crossfade" description="Blend decoded pictures using the graphics renderer.">config.misc.animation.pictureFade</item>

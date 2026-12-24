@@ -287,6 +287,16 @@ void eWidget::invalidate(const gRegion &region)
 	}
 }
 
+void eWidget::setModal(int m)
+{
+	const bool dims = m == 2 || isModal() == 2;
+	if (m) m_vis |= wVisModal; else m_vis &= ~wVisModal;
+	if (m == 2) m_vis |= wVisModalFull; else m_vis &= ~wVisModalFull;
+	invalidate();
+	if (dims && m_desktop && (m_vis & wVisShow))
+		m_desktop->invalidate(gRegion(eRect(ePoint(0, 0), m_desktop->size())));
+}
+
 void eWidget::show()
 {
 	if (m_vis & wVisShow)
@@ -325,6 +335,9 @@ void eWidget::show()
 		gRegion abs = m_visible_with_childs;
 		abs.moveBy(abspos);
 		root->m_desktop->invalidate(abs, this, target_layer);
+		if (isModal() == 2 && m_have_background_color && m_background_color.a)
+			/* it dims the whole screen */
+			root->m_desktop->invalidate(gRegion(eRect(ePoint(0, 0), root->m_desktop->size())));
 	}
 	if (m_stack)
 		m_stack->invalidateChilds();

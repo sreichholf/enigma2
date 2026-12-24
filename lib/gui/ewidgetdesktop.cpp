@@ -134,6 +134,24 @@ static bool drawsWindowsOverSelection()
 	return enabled;
 }
 
+// A small picture in the given color, to be stretched. The 2D engine only takes sources from
+// its own memory; at 16 pixels a line has the required 64 bytes and scaling stays exact.
+ePtr<gPixmap> eWidgetDesktop::dimPicture(const gRGB &color)
+{
+	if (!m_dim_picture || m_dim_color != color)
+	{
+		const bool engine = !(m_screen.m_dc && m_screen.m_dc->isHardwareAccelerated());
+		m_dim_picture = new gPixmap(eSize(16, 16), 32, engine ? gPixmap::accelAlways : gPixmap::accelAuto);
+		m_dim_color = color;
+		ePtr<gDC> dc = new gDC(m_dim_picture);
+		gPainter painter(dc);
+		painter.resetClip(eRect(0, 0, 16, 16));
+		painter.setBackgroundColor(color);
+		painter.clear();
+	}
+	return m_dim_picture;
+}
+
 // What hides or tints a root window: the pixels covered completely, and from front to
 // back the windows in area that let something behind them show through.
 gRegion eWidgetDesktop::windowsInFrontOf(eWidget *root, const eRect &area, std::vector<gWindowCover> &windows)
@@ -145,39 +163,59 @@ gRegion eWidgetDesktop::windowsInFrontOf(eWidget *root, const eRect &area, std::
 	{
 		if (!(i->m_vis & eWidget::wVisShow))
 			continue;
-		// Only translucent ones tint the whole screen with wfModalFull.
 		const bool blends = blendsOverWindows(i->isModal(), i->m_have_background_color, i->m_background_color);
-		const eRect rect = blends && i->isModal() == 2 ? eRect(ePoint(0, 0), m_screen.m_screen_size) : eRect(i->position(), i->size());
-		if (!rect.intersects(area))
-			continue;
-		gWindowCover window;
-		window.rect = rect;
-		if (blends)
+		const eRect rect(i->position(), i->size());
+		const eWidgetDesktopCompBuffer *comp = i->m_comp_buffer[0];
+		const bool ready = comp && comp->m_screen_size == rect.size();
+		// Without a buffer a translucent one is painted directly, like the others.
+		const bool covers = !blends || (ready && !comp->m_dc);
+		gRegion own(rect);
+		if (covers)
 		{
-			const eWidgetDesktopCompBuffer *comp = i->m_comp_buffer[0];
-			if (drawsWindowsOverSelection() && comp && comp->m_screen_size == rect.size())
+			own = roundedShape(*i);
+			own.moveBy(rect.topLeft());
+		}
+		if (rect.intersects(area))
+		{
+			gWindowCover window;
+			window.rect = rect;
+			if (!covers && ready && drawsWindowsOverSelection())
 			{
 				comp->m_dc->getPixmap(window.picture);
 				windows.push_back(window);
 			}
 			else
-				region |= rect;
-			continue;
-		}
-		gRegion shape = roundedShape(*i);
-		shape.moveBy(rect.topLeft());
-		region |= shape;
-		if (i->getCornerRadius())
-		{
-			window.color = i->m_have_background_color ? i->m_background_color : gRGB(0, 0, 0);
-			if (i->m_gradient_set)
+				region |= own;
+			if (covers && i->getCornerRadius())
 			{
-				window.gradient = i->m_gradient_colors;
-				window.gradient_orientation = i->m_gradient_direction;
+				window.color = i->m_have_background_color ? i->m_background_color : gRGB(0, 0, 0);
+				if (i->m_gradient_set)
+				{
+					window.gradient = i->m_gradient_colors;
+					window.gradient_orientation = i->m_gradient_direction;
+				}
+				window.radius = i->getCornerRadius();
+				window.radius_edges = i->m_cornerRadiusEdges;
+				windows.push_back(window);
 			}
-			window.radius = i->getCornerRadius();
-			window.radius_edges = i->m_cornerRadiusEdges;
-			windows.push_back(window);
+		}
+		if (blends && i->isModal() == 2)
+		{
+			// The screen around the window is dimmed in its background color.
+			const gRegion around = gRegion(eRect(ePoint(0, 0), m_screen.m_screen_size)) - own;
+			if (ready && drawsWindowsOverSelection() && !i->isGradientSet())
+			{
+				gWindowCover dim;
+				dim.picture = dimPicture(i->m_background_color);
+				for (const eRect &part : around.rects)
+				{
+					dim.rect = part;
+					if (part.intersects(area))
+						windows.push_back(dim);
+				}
+			}
+			else
+				region |= around;
 		}
 	}
 	return region;
@@ -472,49 +510,90 @@ void eWidgetDesktop::paintModalIm(eWidget *widget)
 		   own composition buffer and alpha-blend it onto the screen,
 		   so (semi-)transparent modal windows blend with the window
 		   content painted below them instead of overwriting it. */
-	bool fullscreen = widget->isModal() == 2;
-	eRect bbox = fullscreen ? eRect(ePoint(0, 0), m_screen.m_screen_size) : eRect(widget->position(), widget->size());
-	gRegion abs_region = gRegion(bbox);
-	gRegion dirty = m_screen.m_dirty_region & abs_region;
-
+	const bool fullscreen = widget->isModal() == 2;
+	const bool gles = m_screen.m_dc->isHardwareAccelerated();
+	const eRect screen(ePoint(0, 0), m_screen.m_screen_size);
+	const eRect window(widget->position(), widget->size());
+	/* without GLES only pictures are blended fast, so a gradient around the window goes into the buffer, too. */
+	const bool buffer_screen = fullscreen && !gles && widget->isGradientSet();
+	const eRect bbox = buffer_screen ? screen : window;
+	const gRegion dirty = m_screen.m_dirty_region & gRegion(bbox);
+	gRegion stale = dirty;
 	eWidgetDesktopCompBuffer *comp = widget->m_comp_buffer[0];
-	if (!comp || (bbox.size() != comp->m_screen_size))
+	if (!dirty.empty() && (!comp || (bbox.size() != comp->m_screen_size)))
 	{
-		createBufferForWidget(widget, 0, fullscreen ? &bbox : 0);
+		removeBufferForWidget(widget, 0);
+		/* the buffer and its possible GPU upload */
+		auto memory = gContentTransition::reserve(static_cast<unsigned long long>(bbox.width()) * bbox.height() * 8);
+		if (memory)
+			createBufferForWidget(widget, 0, &bbox);
+		else
+		{
+			/* keep an empty one, so that the window looks the same until it is hidden or resized. */
+			eDebug("[eWidgetDesktop] no buffer for %d x %d, animation memory limit reached", bbox.width(), bbox.height());
+			widget->m_comp_buffer[0] = new eWidgetDesktopCompBuffer;
+			widget->m_comp_buffer[0]->m_screen_size = bbox.size();
+		}
 		comp = widget->m_comp_buffer[0];
-		dirty = abs_region; /* fresh buffer: render everything */
+		comp->m_memory = memory;
+		stale = gRegion(bbox); /* fresh buffer: render everything */
 	}
+
+	if (fullscreen && !(buffer_screen && comp && comp->m_dc))
+	{
+		/* dim the screen around the window directly, only the window itself needs the buffer. */
+		gRegion own(window);
+		if (comp && !comp->m_dc)
+		{
+			own = roundedShape(widget);
+			own.moveBy(window.topLeft());
+		}
+		const gRegion around = (m_screen.m_dirty_region & gRegion(screen)) - own;
+		if (!around.empty())
+		{
+			gPainter painter(m_screen.m_dc);
+			painter.resetClip(around);
+			if (!gles && !widget->isGradientSet())
+			{
+				/* blended by the 2D engine, drawRectangle would do it on the CPU. */
+				ePtr<gPixmap> picture = dimPicture(widget->m_background_color);
+				for (const eRect &rect : around.rects)
+					painter.blitScale(picture, rect, eRect(), gPixmap::blitAlphaBlend);
+			}
+			else
+			{
+				if (widget->isGradientSet())
+					painter.setGradient(widget->m_gradient_colors, widget->m_gradient_direction, true);
+				else
+					painter.setBackgroundColor(widget->m_background_color);
+				painter.drawRectangle(screen, true);
+			}
+		}
+	}
+
 	if (dirty.empty())
 		return;
+	if (!comp->m_dc)
+	{
+		paintLayer(widget, 0);
+		return;
+	}
 	comp->m_position = bbox.topLeft();
 
 	{
 		gPainter painter(comp->m_dc);
 		painter.moveOffset(-comp->m_position);
-		painter.resetClip(dirty);
-		if (fullscreen)
+		painter.resetClip(stale);
+		/* start with the dimming, or fully transparent, so the widget's own
+		   (possibly translucent) background keeps its alpha. */
+		painter.setBackgroundColor(fullscreen && !widget->isGradientSet() ? widget->m_background_color : gRGB(0, 0, 0, 0xFF));
+		painter.clear();
+		if (fullscreen && widget->isGradientSet())
 		{
-			/* flood the whole screen with the modal's background
-			   (or gradient) first, the widget then paints over its own area. */
-			if (widget->isGradientSet())
-			{
-				painter.setGradient(widget->m_gradient_colors, widget->m_gradient_direction, widget->m_gradient_alphablend);
-				painter.drawRectangle(eRect(ePoint(0, 0), bbox.size()));
-			}
-			else
-			{
-				painter.setBackgroundColor(widget->m_background_color);
-				painter.clear();
-			}
+			painter.setGradient(widget->m_gradient_colors, widget->m_gradient_direction, false);
+			painter.drawRectangle(screen);
 		}
-		else
-		{
-			/* clear to fully transparent, so the widget's own
-			   (possibly translucent) background keeps its alpha. */
-			painter.setBackgroundColor(gRGB(0, 0, 0, 0xFF));
-			painter.clear();
-		}
-		widget->doPaint(painter, dirty, 0);
+		widget->doPaint(painter, stale, 0);
 		painter.resetOffset();
 	}
 

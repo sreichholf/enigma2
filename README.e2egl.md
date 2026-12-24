@@ -418,7 +418,8 @@ painted like a selected row at rest. Inside the old and the new row the bar is
 taken from the frame that shows that row selected, so the row text stays above
 it. A gradient along the movement is left out there and moves with the bar.
 Windows in front of the listbox are drawn over the bar again: hidden parts come
-from the new frame, translucent modal windows from their composition buffer.
+from the new frame, translucent modal windows from their composition buffer and
+the dimming of `wfModalFull` as a plain colour.
 Because the listbox repaints both rows around the opcode, the presented frame
 is captured on flips outside a running animation while listbox animations are
 on and used as the old frame.
@@ -464,6 +465,7 @@ row changed by a spec-less repaint shows its old content until the bar arrives.
 | `config.misc.animation.listbox` | off | `setAnimation_current_listbox()` |
 | `config.misc.animation.eventBased` | off, on with `E2EGL_EVENT_ANIMATION=1`; expert level | `setAnimation_event()` |
 | `config.misc.animation.vsync` | off, on with `E2EGL_VSYNC_PACING=1`; expert level, only with a vsync source and event based animations | `setAnimation_event()` |
+| `config.misc.animation.widgetMemory` | 32 MiB, 8-128; shared by content fades and the buffers of translucent modal windows, not by window and listbox animations | `eWidget.setContentAnimationDefaults()` |
 | `config.misc.animation.profiles` | on | `setAnimation_profiles()` |
 | `config.misc.animation.dialog` / `popup` / `toast` | 18 / 16 / 17 | `setAnimation_profiles()` |
 
@@ -560,7 +562,7 @@ All variables are read once at first use.
 | `E2EGL_GPIXMAP_GLES` | on | A value starting with `0`, `n`, `N`, `f` or `F` disables the GPU path for `gPixmap` offscreen drawing. |
 | `E2EGL_NXPL_RELEASE_NXPL` | off | NXPL: non-empty and not starting with `0` destroys the native window, unregisters the display and leaves the platform at shutdown; otherwise teardown is skipped. |
 | `E2EGL_NXPL_UNINIT_NEXUS` | off | NXPL: with `E2EGL_NXPL_RELEASE_NXPL` on and a join via `NxClient_Join`, also calls `NxClient_Uninit` at shutdown; otherwise the client stays joined. |
-| `E2EGL_SELECTION_BEHIND_POPUPS` | on | Unset or anything not starting with `0`: a moving listbox selection stays visible behind translucent modal windows. Their composition buffers are kept until the move ends. `0` shows the finished frame there, so that part of the selection is ahead of the rest. |
+| `E2EGL_SELECTION_BEHIND_POPUPS` | on | Unset or anything not starting with `0`: a moving listbox selection stays visible behind translucent modal windows. Their composition buffers are kept until the move ends. A window without one because of the animation memory limit hides the selection. `0` shows the finished frame there, so that part of the selection is ahead of the rest. |
 | `E2EGL_TEXTURE_CACHE_ENTRIES` | 256 | Maximum entries of the content texture cache, clamped to 32-1024. |
 | `E2EGL_TEXTURE_CACHE_MB` | 48 | Maximum size of the content texture cache in MiB, clamped to 4-256. |
 | `E2EGL_TRACE_GL` | off | Non-empty and not `0`: one `[e2egl:frame]` line per presented frame (timings, op counts, uploads, cache hits/misses) plus `[e2egl:animation]`/`[e2egl:listbox]` start and end lines. |
