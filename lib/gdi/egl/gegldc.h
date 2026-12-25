@@ -397,6 +397,7 @@ private:
 	void drawBar(const eRect& area, const gBarStyle& bar);
 	void drawWindowCover(const gWindowCover& window, const eRect& area, const gBarStyle& bar);
 	void copiedTextureSize(GLuint texture, int& width, int& height) const;
+	void copyFrameArea(GLuint texture, const eRect& area);
 	void drawCopiedFrameTexture(GLuint texture, const eRect& dest, const eRect& source, float alpha, bool blend, const gRoundedClip* clip = nullptr, const gGradientFill* fill = nullptr);
 	eRect animatedWindowDestRect(const eRect& source, float visible_progress, bool show, int animation, float* alpha = 0) const;
 	eRect stripedWindowDamageRect(const eRect& source) const;
