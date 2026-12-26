@@ -13,7 +13,7 @@
 // retirement. A pan latches at the next vsync, so the present is in the lead.
 class gAmlogicVsyncSource : public gVsyncSource {
 public:
-	explicit gAmlogicVsyncSource(const AmlogicFramebufferOutput& output) : m_output(output) {}
+	explicit gAmlogicVsyncSource(AmlogicFramebufferOutput& output) : m_output(output) {}
 
 	// HDMI rate of the vout. The sync duration already carries the 1000/1001
 	// rates: 1080p60hz with frac 1 reads 2997/50.
@@ -38,7 +38,8 @@ public:
 	}
 
 	bool presentInLead() const override { return true; }
+	unsigned int unwaitedGpuUs() override { return m_output.unwaitedGpuUs(); }
 
 private:
-	const AmlogicFramebufferOutput& m_output;
+	AmlogicFramebufferOutput& m_output;
 };
