@@ -4289,7 +4289,7 @@ unsigned long long gEGLDC::eventFrameDeadline(unsigned long long started, unsign
 	if (m_vsync.period()) {
 		if (const unsigned long long vsync = m_vsync_source->lastVsyncUs())
 			m_vsync.observe(vsync);
-		animation.workMaxUs = std::max(animation.workMaxUs, m_vsync_source->presentInLead() ? presentedUs : drawUs);
+		animation.workMaxUs = std::max(animation.workMaxUs, m_vsync_source->presentInLead() ? presentedUs + m_vsync_source->unwaitedGpuUs() : drawUs);
 		if (const unsigned long long deadline = m_vsync.nextStart(e2eglNowUs(), started, animation.workMaxUs, m_vsync_source->presentInLead()))
 			return deadline;
 	}

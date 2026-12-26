@@ -124,4 +124,6 @@ public:
 	// The present returns at once and its flip latches at the next vsync, so
 	// the lead before that vsync has to cover the present as well.
 	virtual bool presentInLead() const { return false; }
+	// GPU time a present in the lead did not wait for.
+	virtual unsigned int unwaitedGpuUs() { return 0; }
 };

@@ -4,8 +4,13 @@
 #include <algorithm>
 #include <climits>
 #include <cerrno>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <linux/sync_file.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
@@ -34,6 +39,25 @@
 // Waits for the next vsync and returns its CLOCK_MONOTONIC time in ns as s64, despite the declared size.
 #define FBIO_WAITFORVSYNC_64 _IOW('F', 0x21, uint32_t)
 
+// Queues a page: the driver waits for in_fence, pans, waits for the vsync and
+// then signals the out_fence of the page queued before.
+#define FBIOPUT_OSD_SYNC_ADD 0x4518
+#define FB_SYNC_REQUEST_MAGIC 0x54376812
+#define OSD_FORMAT_BGRA_8888 5
+
+struct OsdSyncRequest {
+	int magic;
+	int len;
+	unsigned int xoffset;
+	unsigned int yoffset;
+	int in_fence;
+	int out_fence;
+	int format;
+	int reserved[3];
+	// The driver copies a union with larger members in and out.
+	char other_members[128];
+};
+
 struct OsdDmabufExport {
 	uint32_t buffer_idx;
 	uint32_t fd;
@@ -46,6 +70,17 @@ static int64_t monotonicNs() {
 	timespec now = {};
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	return (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
+}
+
+// CLOCK_MONOTONIC ns at which the fence signalled, 0 if it has not or failed.
+static int64_t fenceSignalNs(int fd) {
+	sync_fence_info fence = {};
+	sync_file_info info = {};
+	info.num_fences = 1;
+	info.sync_fence_info = (uint64_t)(uintptr_t)&fence;
+	if (ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0 || info.status != 1 || info.num_fences != 1)
+		return 0;
+	return (int64_t)fence.timestamp_ns;
 }
 
 static bool waitForGPU() {
@@ -152,6 +187,15 @@ bool AmlogicFramebufferOutput::create(EGLDisplay display, int width, int height)
 		return false;
 	}
 
+	const char* async = getenv("E2EGL_ASYNC_PRESENT");
+	const char* extensions = eglQueryString(display, EGL_EXTENSIONS);
+	if (async && *async == '1' && extensions && strstr(extensions, "EGL_ANDROID_native_fence_sync")) {
+		m_create_sync = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
+		m_destroy_sync = (PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
+		m_dup_fence = (PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
+		m_async = m_create_sync && m_destroy_sync && m_dup_fence;
+	}
+
 	m_pages = pages;
 	m_height = height;
 	// Start on the page after the one currently shown.
@@ -165,7 +209,7 @@ bool AmlogicFramebufferOutput::create(EGLDisplay display, int width, int height)
 		destroy();
 		return false;
 	}
-	eDebug("[AmlogicFramebufferOutput] %d framebuffer pages %dx%d stride=%u active, back page %d", pages, width, height, fix.line_length, m_back_page);
+	eDebug("[AmlogicFramebufferOutput] %d framebuffer pages %dx%d stride=%u active, back page %d, %s waits for the GPU", pages, width, height, fix.line_length, m_back_page, m_async ? "the OSD driver" : "present");
 	return true;
 }
 
@@ -175,6 +219,8 @@ void AmlogicFramebufferOutput::destroy() {
 	// This driver's FBIO_WAITFORVSYNC has a kernel timeout of one second.
 	// Keep the fd alive until the observer has left that ioctl.
 	if (vsyncThread.joinable()) vsyncThread.join();
+	closeFences();
+	m_async = false;
 	const bool gl_current = eglGetCurrentContext() != EGL_NO_CONTEXT;
 	PFNEGLDESTROYIMAGEKHRPROC eglDestroyImageKHR = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
 	for (int page = 0; page < MAX_PAGES; ++page) {
@@ -206,6 +252,18 @@ void AmlogicFramebufferOutput::destroy() {
 		hidden_since = 0;
 }
 
+void AmlogicFramebufferOutput::closeFences() {
+	for (int& fence : m_release_fence) {
+		if (fence >= 0)
+			close(fence);
+		fence = -1;
+	}
+	if (m_gpu_fence >= 0)
+		close(m_gpu_fence);
+	m_gpu_fence = -1;
+	m_gpu_us = 0;
+}
+
 void AmlogicFramebufferOutput::watchVsync() {
 	while (watchRunning) {
 		int64_t vsync = 0;
@@ -228,6 +286,15 @@ void AmlogicFramebufferOutput::watchVsync() {
 }
 
 bool AmlogicFramebufferOutput::waitUntilHidden(int page) {
+	if (int& fence = m_release_fence[page]; fence >= 0) {
+		// Up to two queued frames have to finish on the GPU first.
+		pollfd released = {fence, POLLIN, 0};
+		if (poll(&released, 1, 400) != 1)
+			return false;
+		close(fence);
+		fence = -1;
+		return true;
+	}
 	if (!m_hidden_since_ns[page]) return true;
 	std::unique_lock<std::mutex> lock(vsyncMutex);
 	const int64_t hidden = m_hidden_since_ns[page];
@@ -270,9 +337,67 @@ void AmlogicFramebufferOutput::clearPages() {
 		eFatal("[AmlogicFramebufferOutput] timed out clearing framebuffer pages");
 }
 
+unsigned int AmlogicFramebufferOutput::unwaitedGpuUs() {
+	if (m_gpu_fence >= 0) {
+		if (const int64_t done = fenceSignalNs(m_gpu_fence)) {
+			m_gpu_us = (unsigned int)(std::max<int64_t>(done - m_gpu_submit_ns, 0) / 1000);
+			close(m_gpu_fence);
+			m_gpu_fence = -1;
+		}
+	}
+	return m_gpu_us;
+}
+
+bool AmlogicFramebufferOutput::presentWithFence() {
+	const int64_t submitted = monotonicNs();
+	EGLSyncKHR sync = m_create_sync(m_display, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
+	glFlush();
+	int gpu_done = -1;
+	if (sync != EGL_NO_SYNC_KHR) {
+		gpu_done = m_dup_fence(m_display, sync);
+		m_destroy_sync(m_display, sync);
+	}
+	// Still queue the page, so it cannot overtake the ones before it.
+	if (gpu_done < 0 && !waitForGPU()) {
+		eWarning("[AmlogicFramebufferOutput] GPU completion failed; page not presented");
+		return false;
+	}
+	const int gpu_time = gpu_done >= 0 && m_gpu_fence < 0 ? fcntl(gpu_done, F_DUPFD_CLOEXEC, 0) : -1;
+
+	OsdSyncRequest request = {};
+	request.magic = FB_SYNC_REQUEST_MAGIC;
+	request.len = offsetof(OsdSyncRequest, other_members);
+	request.yoffset = m_back_page * m_height;
+	request.in_fence = gpu_done;
+	request.out_fence = -1;
+	request.format = OSD_FORMAT_BGRA_8888;
+	// The driver closes in_fence, also when it fails.
+	if (ioctl(m_fb_fd, FBIOPUT_OSD_SYNC_ADD, &request) < 0 || request.out_fence < 0) {
+		eWarning("[AmlogicFramebufferOutput] queueing page %d failed: %m; present waits for the GPU from now on", m_back_page);
+		if (gpu_time >= 0)
+			close(gpu_time);
+		m_async = false;
+		return false;
+	}
+	if (gpu_time >= 0) {
+		m_gpu_fence = gpu_time;
+		m_gpu_submit_ns = submitted;
+	}
+	m_release_fence[m_back_page] = request.out_fence;
+	m_shown_page = m_back_page;
+	m_back_page = (m_back_page + 1) % m_pages;
+	return true;
+}
+
 bool AmlogicFramebufferOutput::present(fbClass* fb) {
 	if (!active() || !fb || !pageReady)
 		return false;
+
+	unwaitedGpuUs();
+	if (m_async && !fb->islocked())
+		return presentWithFence();
+	// Someone else shows pages while the framebuffer is locked, nothing would signal the fences.
+	closeFences();
 
 	// The display reads the page as soon as it is panned, so the GPU has to be done with it.
 	if (!waitForGPU()) {
