@@ -1398,6 +1398,15 @@ bool gEGLDC::currentFramebufferUsesSurface() const {
 	return m_bound_framebuffer == 0;
 }
 
+// The pixels a quad of this size covers in dst: those with their centre inside. Adjacent areas
+// share no pixel, so nothing is blended twice.
+eRect gEGLDC::coveredPixels(const eRect& rect, const eRect& dst) const {
+	const auto edge = [](int value, int size, int logical) { return divCeilSigned(2LL * value * size - logical, 2LL * logical); };
+	const int left = edge(rect.left(), dst.width(), m_width), right = edge(rect.right(), dst.width(), m_width);
+	const int top = edge(rect.top(), dst.height(), m_height), bottom = edge(rect.bottom(), dst.height(), m_height);
+	return eRect(dst.x() + left, dst.y() + top, right - left, bottom - top);
+}
+
 void gEGLDC::setGlScissor(const eRect& rect) {
 #ifdef GEGLDC_CHECK_STATE
 	checkTrackedState();
@@ -1407,7 +1416,7 @@ void gEGLDC::setGlScissor(const eRect& rect) {
 		return;
 	}
 	if (currentFramebufferIsScene()) {
-		const eRect scene_rect = logicalToSceneRect(rect);
+		const eRect scene_rect = coveredPixels(rect, eRect(0, 0, m_scene_frame_width, m_scene_frame_height));
 		glScissor(scene_rect.x(), m_scene_frame_height - scene_rect.bottom(), scene_rect.width(), scene_rect.height());
 		return;
 	}
@@ -1420,7 +1429,7 @@ void gEGLDC::setGlScissor(const eRect& rect) {
 		return;
 	}
 
-	const eRect surface_rect = logicalToSurfaceRect(rect);
+	const eRect surface_rect = coveredPixels(rect, osdDestinationSurface());
 	glScissor(surface_rect.x(), m_top_down ? surface_rect.y() : surfaceHeight() - surface_rect.bottom(), surface_rect.width(), surface_rect.height());
 }
 
@@ -3133,18 +3142,14 @@ void gEGLDC::drawCopiedFrameTexture(GLuint texture, const eRect& dest, const eRe
 
 	const bool texture_is_frame_capture = texture == m_last_frame_texture || texture == m_animation_frame_texture;
 	const bool texture_is_surface = texture_is_frame_capture && m_frame_texture_surface;
-	const bool texture_is_scene = texture == m_scene_frame_texture || texture == m_scene_spare_frame_texture ||
-		texture == m_scene_animation_old_texture || (texture_is_frame_capture && m_frame_texture_scene_scaled);
-	const eRect texture_source = texture_is_scene ? logicalToSceneRect(source) : (texture_is_surface ? logicalToSurfaceRect(source) : source);
-	const int source_left = texture_source.left();
-	const int source_right = texture_source.right();
-	const int source_top = texture_source.top();
-	const int source_bottom = texture_source.bottom();
-
-	const float u0 = (float)source_left / (float)texture_width;
-	const float u1 = (float)source_right / (float)texture_width;
-	const float v0 = 1.0f - ((float)source_top / (float)texture_height);
-	const float v1 = 1.0f - ((float)source_bottom / (float)texture_height);
+	// Not rounded: a source area in whole pixels would be stretched over the exact dest.
+	const eRect area = texture_is_surface ? osdDestinationSurface() : eRect(0, 0, texture_width, texture_height);
+	const float scale_x = (float)area.width() / m_width;
+	const float scale_y = (float)area.height() / m_height;
+	const float u0 = (area.x() + source.left() * scale_x) / texture_width;
+	const float u1 = (area.x() + source.right() * scale_x) / texture_width;
+	const float v0 = 1.0f - (area.y() + source.top() * scale_y) / texture_height;
+	const float v1 = 1.0f - (area.y() + source.bottom() * scale_y) / texture_height;
 
 	if (blend) {
 		glEnable(GL_BLEND);

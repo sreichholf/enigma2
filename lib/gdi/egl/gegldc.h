@@ -442,6 +442,7 @@ private:
 	bool textBatchIntersects(const eRect& area);
 	bool textBatchIntersects(const gRegion& region);
 	eRect lineDrawBounds(const gOpcode::para::pline* op) const;
+	eRect coveredPixels(const eRect& rect, const eRect& dst) const;
 	void setGlScissor(const eRect& rect);
 	bool currentFramebufferUsesSurface() const;
 	int surfaceWidth() const;
