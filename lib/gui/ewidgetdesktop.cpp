@@ -180,7 +180,7 @@ gRegion eWidgetDesktop::windowsInFrontOf(const eWidget *root, const eRect &area,
 			window.rect = rect;
 			if (!covers && ready && drawsWindowsOverSelection())
 			{
-				comp->m_dc->getPixmap(window.picture);
+				window.picture = comp->m_picture;
 				windows.push_back(window);
 			}
 			else
@@ -601,11 +601,9 @@ void eWidgetDesktop::paintModalIm(eWidget *widget)
 		painter.resetOffset();
 	}
 
-	ePtr<gPixmap> pm;
-	comp->m_dc->getPixmap(pm);
 	gPainter painter(m_screen.m_dc);
 	painter.resetClip(dirty);
-	painter.blit(pm, comp->m_position, eRect(), gPixmap::blitAlphaBlend);
+	painter.blit(comp->m_picture, comp->m_position, eRect(), gPixmap::blitAlphaBlend);
 }
 
 void eWidgetDesktop::paint()
@@ -794,7 +792,9 @@ void eWidgetDesktop::createBufferForWidget(eWidget *widget, int layer, const eRe
 		/* Clone the screen palette when it has one. GLES screen pixmaps are
 		 * true-color surfaces and therefore do not carry a CLUT, and the
 		 * render thread swaps their DC's pixmap for snapshots. */
-	ePtr<gPixmap> pm = new gPixmap(comp->m_screen_size, 32, 1), pm_screen;
+	ePtr<gPixmap> pm, pm_screen;
+	comp->m_dc = createCompatibleDC(comp->m_screen_size, pm);
+	comp->m_picture = pm;
 	if (!m_screen.m_dc->isHardwareAccelerated())
 		m_screen.m_dc->getPixmap(pm_screen);
 	if (pm_screen && pm_screen->surface && pm_screen->surface->clut.data && pm_screen->surface->clut.colors > 0)
@@ -805,8 +805,6 @@ void eWidgetDesktop::createBufferForWidget(eWidget *widget, int layer, const eRe
 		pm->surface->clut.start = pm_screen->surface->clut.start;
 		memcpy(static_cast<void*>(pm->surface->clut.data), pm_screen->surface->clut.data, colors * sizeof(gRGB));
 	}
-
-	comp->m_dc = new gDC(pm);
 }
 
 void eWidgetDesktop::removeBufferForWidget(eWidget *widget, int layer)
@@ -836,11 +834,9 @@ void eWidgetDesktop::redrawComposition(int notified)
 			continue;
 		for (int layer = 0; layer < MAX_LAYER; ++layer)
 		{
-			ePtr<gPixmap> pm;
 			if (!i->m_comp_buffer[layer])
 				continue;
-			i->m_comp_buffer[layer]->m_dc->getPixmap(pm);
-			p.blit(pm, i->m_comp_buffer[layer]->m_position, eRect(), gPixmap::blitAlphaBlend);
+			p.blit(i->m_comp_buffer[layer]->m_picture, i->m_comp_buffer[layer]->m_position, eRect(), gPixmap::blitAlphaBlend);
 		}
 	}
 

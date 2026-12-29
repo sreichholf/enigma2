@@ -25,6 +25,8 @@ struct eWidgetDesktopCompBuffer
 	gRegion m_dirty_region;
 	gRegion m_background_region;
 	ePtr<gDC> m_dc;
+	/* what m_dc draws into, not set for the screen */
+	ePtr<gPixmap> m_picture;
 	/* the share of the animation memory limit, if it counts */
 	std::shared_ptr<gContentTransition> m_memory;
 	gRGB m_background_color;
