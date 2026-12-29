@@ -305,7 +305,8 @@ void gShader::drawLine(float x1, float y1, float x2, float y2, float r, float g,
 	bind();
 	m_uniforms.uniform4f(m_color_location, r, g, b, a);
 
-	float vertices[4] = {x1, y1, x2, y2};
+	// Aim at pixel centres. On the border between two pixels the result depends on whether the target is flipped.
+	float vertices[4] = {x1 + 0.5f, y1 + 0.5f, x2 + 0.5f, y2 + 0.5f};
 
 	bindVAO();
 	// Keep this bind: Mali-G52 drivers draw slower without it.
