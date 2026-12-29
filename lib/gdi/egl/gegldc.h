@@ -180,7 +180,7 @@ private:
 	GLuint m_scene_framebuffer;
 	// Context state. Temporary offscreen operations restore the binding and viewport.
 	GLuint m_bound_framebuffer = 0;
-	// Size of the snapshot texture drawToTexture() renders into; empty for the screen.
+	// Size of the texture drawToTexture() renders into; empty for the screen.
 	eSize m_texture_target;
 	gUnmanagedSurface* m_texture_target_surface = nullptr;
 	// Keeps the surface, and so its framebuffer, alive while it is bound.
@@ -482,7 +482,7 @@ public:
 	virtual void refresh() override;
 	virtual void exec(const gOpcode* opcode);
 	void drawOpcode(const gOpcode* opcode);
-	ePtr<gDC> createSnapshotDC(const eSize& size, ePtr<gPixmap>& image) override;
+	ePtr<gDC> createCompatibleDC(const eSize& size, ePtr<gPixmap>& image) override;
 	enum class TextureDraw {
 		drawn,
 		lost,

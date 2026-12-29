@@ -918,9 +918,9 @@ eRect eWidgetDesktop::bounds() const
 		);
 }
 
-ePtr<gDC> eWidgetDesktop::createSnapshotDC(const eSize& size, ePtr<gPixmap>& image) const {
+ePtr<gDC> eWidgetDesktop::createCompatibleDC(const eSize& size, ePtr<gPixmap>& image) const {
 	if (m_screen.m_dc)
-		return m_screen.m_dc->createSnapshotDC(size, image);
+		return m_screen.m_dc->createCompatibleDC(size, image);
 	image = new gPixmap(size, 32, gPixmap::accelAlways);
 	return new gDC(image);
 }

@@ -947,7 +947,7 @@ gDC::gDC(gPixmap *pixmap) : gDC()
 	m_pixmap = pixmap;
 }
 
-ePtr<gDC> gDC::createSnapshotDC(const eSize& size, ePtr<gPixmap>& image) {
+ePtr<gDC> gDC::createCompatibleDC(const eSize& size, ePtr<gPixmap>& image) {
 	image = new gPixmap(size, 32, gPixmap::accelAlways);
 	return new gDC(image);
 }

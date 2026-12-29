@@ -51,7 +51,7 @@ ePtr<gPixmap> eWidget::captureAnimationContent()
 	if (!root)
 		return nullptr;
 	ePtr<gPixmap> image;
-	ePtr<gDC> dc = root->m_desktop->createSnapshotDC(size(), image);
+	ePtr<gDC> dc = root->m_desktop->createCompatibleDC(size(), image);
 	if (!dc || !image || !image->surface || !image->surface->data)
 		return nullptr;
 	image->surface->transparent = true;

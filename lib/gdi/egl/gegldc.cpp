@@ -4971,14 +4971,15 @@ void gEGLDC::foldSelectionRepaint() {
 }
 
 namespace {
-// Widget snapshots: state opcodes stay on this DC, drawing runs on the GPU into the
-// snapshot texture. Without a texture the snapshot is painted by the CPU instead.
-class gEGLSnapshotDC : public gDC {
+// State opcodes stay on this DC, drawing runs on the GPU into the picture's texture.
+// Without a texture the picture is painted by the CPU instead.
+class gEGLTextureDC : public gDC {
 	ePtr<gEGLDC> m_egl;
-	bool m_cpu = false;
+	std::atomic<bool> m_cpu{false}; // written by the render thread, read by painting widgets
 
 public:
-	gEGLSnapshotDC(gEGLDC* egl, gPixmap* image) : gDC(image), m_egl(egl) {}
+	gEGLTextureDC(gEGLDC* egl, gPixmap* image) : gDC(image), m_egl(egl) {}
+	bool isHardwareAccelerated() const override { return !m_cpu; }
 	void exec(const gOpcode* opcode) override {
 		if (m_cpu || opcodeCanRunWithoutEGLContext(opcode->opcode) || opcode->opcode == gOpcode::flush || opcode->opcode == gOpcode::flip) {
 			gDC::exec(opcode);
@@ -4999,9 +5000,9 @@ public:
 };
 } // namespace
 
-ePtr<gDC> gEGLDC::createSnapshotDC(const eSize& size, ePtr<gPixmap>& image) {
+ePtr<gDC> gEGLDC::createCompatibleDC(const eSize& size, ePtr<gPixmap>& image) {
 	image = new gPixmap(size, 32, gPixmap::accelNever);
-	return new gEGLSnapshotDC(this, image);
+	return new gEGLTextureDC(this, image);
 }
 
 gEGLDC::TextureDraw gEGLDC::drawToTexture(gDC& dc, const gOpcode* opcode) {
@@ -5028,7 +5029,7 @@ gEGLDC::TextureDraw gEGLDC::drawToTexture(gDC& dc, const gOpcode* opcode) {
 }
 
 // Each render target switch submits the pending GPU job, so consecutive
-// snapshot opcodes keep the texture bound until the next screen access.
+// opcodes for one picture keep the texture bound until the next screen access.
 void gEGLDC::beginTextureTarget(gPixmap* image) {
 	gUnmanagedSurface* surface = image->surface;
 	flushTextBatch();

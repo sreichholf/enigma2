@@ -532,8 +532,9 @@ public:
 	virtual bool supportsShowHideAnimations() const { return false; }
 	virtual bool supportsListboxAnimations() const { return false; }
 	virtual bool supportsContentAnimations() const { return false; }
-	// A DC drawing a widget snapshot of the given size; image receives the pixmap it fills.
-	virtual ePtr<gDC> createSnapshotDC(const eSize& size, ePtr<gPixmap>& image);
+	// A DC that draws like this one, but into its own picture. Take the picture from image, not from
+	// the DC: the render thread swaps the pixmaps while it draws.
+	virtual ePtr<gDC> createCompatibleDC(const eSize& size, ePtr<gPixmap>& image);
 	virtual bool supportsAnimation(gAnimationKind kind) const {
 		return kind == gAnimationKind::Selection ? supportsListboxAnimations() : supportsShowHideAnimations();
 	}
