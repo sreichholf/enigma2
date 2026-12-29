@@ -2042,8 +2042,6 @@ void gEGLDC::executeBlit(const gOpcode* opcode) {
 
 	const bool has_clip = !m_draw_clip.rects.empty();
 	const eRect visible = pos & drawBounds();
-	// Keep the clip rectangles separate. Scaled blits round source
-	// coordinates for each rectangle independently.
 	auto out = m_draw_clip.rects.begin();
 	eRect bounds;
 	for (const eRect& rect : m_draw_clip.rects) {
@@ -2079,27 +2077,13 @@ void gEGLDC::executeBlit(const gOpcode* opcode) {
 
 	glEnable(GL_SCISSOR_TEST);
 	for (const eRect& area : m_draw_clip.rects) {
-		eRect srcarea = area;
-		srcarea.moveBy(-pos.x(), -pos.y());
-
-		if (flags & gPixmap::blitScale) {
-			srcarea = eRect(srcarea.x() * src_size.width() / pos.width(), srcarea.y() * src_size.height() / pos.height(), std::max(1, srcarea.width() * src_size.width() / pos.width()),
-							std::max(1, srcarea.height() * src_size.height() / pos.height()));
-		}
-
-		srcarea &= eRect(ePoint(0, 0), src_size);
-		if (srcarea.empty())
-			continue;
-
-		const float u0 = (float)srcarea.left() / (float)src_size.width();
-		const float v0 = (float)srcarea.top() / (float)src_size.height();
-		const float u1 = (float)srcarea.right() / (float)src_size.width();
-		const float v1 = (float)srcarea.bottom() / (float)src_size.height();
+		// Draw the whole picture and let the scissor cut it. A source area of its own
+		// would have to be rounded and distort a scaled picture.
 		const bool luma_texture = op->pixmap->surface->bpp == 8 && !op->pixmap->surface->clut.data;
 
 		setGlScissor(area);
-		logBlitOp("blit", area, srcarea, op->pixmap, flags);
-		m_texture_shader.drawTexture(area.x(), area.y(), area.width(), area.height(), tex_id, 1.0f, m_radius, m_radius_edges, u0, v0, u1, v1, alpha_test,
+		logBlitOp("blit", area, eRect(ePoint(0, 0), src_size), op->pixmap, flags);
+		m_texture_shader.drawTexture(pos.x(), pos.y(), pos.width(), pos.height(), tex_id, 1.0f, m_radius, m_radius_edges, 0.0f, 0.0f, 1.0f, 1.0f, alpha_test,
 			luma_texture, pos.x(), pos.y(), pos.width(), pos.height());
 		++m_frame_stats.blit_rects;
 		m_frame_stats.blit_pixels += rectPixels(area);
@@ -2147,20 +2131,6 @@ void gEGLDC::drawPixmap(gPixmap* pixmap, const eRect& pos, int flags) {
 
 	flushFillBatchIfOverlaps(area);
 
-	eRect srcarea = area;
-	srcarea.moveBy(-dest.x(), -dest.y());
-	if (flags & gPixmap::blitScale) {
-		srcarea = eRect(srcarea.x() * src_size.width() / dest.width(), srcarea.y() * src_size.height() / dest.height(), std::max(1, srcarea.width() * src_size.width() / dest.width()),
-						std::max(1, srcarea.height() * src_size.height() / dest.height()));
-	}
-	srcarea &= eRect(ePoint(0, 0), src_size);
-	if (srcarea.empty())
-		return;
-
-	const float u0 = (float)srcarea.left() / (float)src_size.width();
-	const float v0 = (float)srcarea.top() / (float)src_size.height();
-	const float u1 = (float)srcarea.right() / (float)src_size.width();
-	const float v1 = (float)srcarea.bottom() / (float)src_size.height();
 	const bool luma_texture = pixmap->surface->bpp == 8 && !pixmap->surface->clut.data;
 
 	const bool blend = flags & gPixmap::blitAlphaBlend;
@@ -2176,9 +2146,9 @@ void gEGLDC::drawPixmap(gPixmap* pixmap, const eRect& pos, int flags) {
 
 	glEnable(GL_SCISSOR_TEST);
 	setGlScissor(area);
-	logBlitOp("drawPixmap", area, srcarea, pixmap, flags);
+	logBlitOp("drawPixmap", area, eRect(ePoint(0, 0), src_size), pixmap, flags);
 	const int alpha_test = gTextureShader::alphaTestMode(flags & gPixmap::blitAlphaTest, (flags & gPixmap::blitScale) && dest.size() != src_size, pixmap->surface->bpp == 8);
-	m_texture_shader.drawTexture(area.x(), area.y(), area.width(), area.height(), tex_id, 1.0f, 0.0f, 0, u0, v0, u1, v1, alpha_test, luma_texture);
+	m_texture_shader.drawTexture(dest.x(), dest.y(), dest.width(), dest.height(), tex_id, 1.0f, 0.0f, 0, 0.0f, 0.0f, 1.0f, 1.0f, alpha_test, luma_texture);
 	glDisable(GL_SCISSOR_TEST);
 	++m_frame_stats.blit_ops;
 	++m_frame_stats.blit_rects;
